@@ -1,7 +1,19 @@
-import { TrendingUp, CheckCircle, XCircle, AlertCircle, Sparkles, AlertTriangle, RefreshCw, PackageOpen, Eye, EyeOff, Layers, ListChecks } from 'lucide-react';
+import { TrendingUp, CheckCircle, XCircle, AlertCircle, Sparkles, AlertTriangle, RefreshCw, PackageOpen, Eye, EyeOff, Layers, ListChecks, Truck } from 'lucide-react';
 import { useState } from 'react';
 
-const StoreDashboard = ({ stats, activeFilter, onFilterChange, hideZeroQty, onHideZeroQtyChange, onOpenRackAuditor, branchName }) => {
+const StoreDashboard = ({
+    stats,
+    activeFilter,
+    onFilterChange,
+    hideZeroQty,
+    onHideZeroQtyChange,
+    onOpenRackAuditor,
+    branchName,
+    onOpenCrossBranchRequest,
+    crossBranchReadyCount = 0,
+    crossBranchPendingCount = 0,
+    crossBranchInboundReadyCount = 0
+}) => {
     const [isZeroMode, setIsZeroMode] = useState(true);
 
     const cards = [
@@ -87,7 +99,38 @@ const StoreDashboard = ({ stats, activeFilter, onFilterChange, hideZeroQty, onHi
                 </div>
 
                 {/* Action Buttons (Compact on Mobile, Full on Desktop) */}
-                <div className="flex items-center gap-2 sm:gap-4 shrink-0 w-full sm:w-auto justify-end">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 w-full sm:w-auto justify-end">
+                    {onOpenCrossBranchRequest && (
+                        <button
+                            onClick={onOpenCrossBranchRequest}
+                            className="relative flex items-center gap-1.5 sm:gap-3 px-3 sm:px-5 py-1.5 sm:py-3.5 rounded-xl sm:rounded-[1.75rem] border transition-all duration-300 hover:scale-105 active:scale-95 bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-md sm:shadow-xl sm:shadow-sky-500/25 border-sky-400/40"
+                            title="ຂໍເບີກສິນຄ້າຂ້າມສາຂາຈາກ ສີວິໄລ (SVL)"
+                        >
+                            <div className="p-1 sm:p-2 rounded-md sm:rounded-xl bg-white/20 text-white">
+                                <Truck size={12} className="sm:w-[18px] sm:h-[18px]" />
+                            </div>
+                            <div className="text-left">
+                                <p className="hidden sm:block text-[10px] font-black uppercase tracking-widest opacity-85">
+                                    Cross-Branch · SVL ມີ {crossBranchReadyCount}
+                                </p>
+                                <p className="text-[9px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap">
+                                    ຂໍເບີກຈາກ ສີວິໄລ
+                                </p>
+                            </div>
+                            {(crossBranchInboundReadyCount > 0 || crossBranchPendingCount > 0) && (
+                                <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black shadow-sm ${
+                                    crossBranchInboundReadyCount > 0
+                                        ? 'bg-emerald-400 text-slate-900 animate-pulse'
+                                        : 'bg-amber-300 text-slate-900'
+                                }`}>
+                                    {crossBranchInboundReadyCount > 0
+                                        ? `ຮັບ ${crossBranchInboundReadyCount}`
+                                        : `ລໍຖ້າ ${crossBranchPendingCount}`}
+                                </span>
+                            )}
+                        </button>
+                    )}
+
                     {onOpenRackAuditor && (
                         <button
                             onClick={onOpenRackAuditor}

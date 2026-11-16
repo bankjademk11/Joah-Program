@@ -3,16 +3,23 @@ import { ArrowLeft, Database, Filter, ListChecks, Wand2 } from 'lucide-react';
 import StoreDashboard from './StoreDashboard';
 import StoreResultTable from './StoreResultTable';
 import PhonthongRackAuditorModal from './PhonthongRackAuditorModal';
+import CrossBranchRequestModal from './CrossBranchRequestModal';
 import { supabase } from '../../../utils/supabaseClient';
 import { useToast } from '../../ui/ToastProvider';
 import { getStoreRackSuggestions, validateStoreRack, mapPhonthongRackLocation } from '../../../utils/storeRackUtils';
 import { logStoreInventoryHistory } from '../../../utils/supabaseSync';
 import { PHONTHONG_BRANCH, getPhonthongRackDecision, isPhonthongStyleBranch } from '../../../utils/phonthongRackRules';
+import {
+  CROSS_BRANCH_DEFAULT_TARGET,
+  REQUEST_TYPE_CROSS,
+  buildCrossBranchStatusMap,
+  isMissingCrossBranchColumnError,
+} from '../../../utils/crossBranchRequest';
 
 const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)'];
 const MEGAMALL = 'ເມກ້າມໍ';
 
-const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }) => {
+const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, onOpenStoreInbox }) => {
   const toast = useToast();
 
   const [filterStatus, setFilterStatus] = useState('all');
@@ -26,7 +33,11 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
   const [isLoading, setIsLoading] = useState(false);
   const [isAutoAssigning, setIsAutoAssigning] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [roCountsRefreshNonce, setRoCountsRefreshNonce] = useState(0);
   const [showRackAuditor, setShowRackAuditor] = useState(false);
+  const [showCrossBranchModal, setShowCrossBranchModal] = useState(false);
+  const [sharedOrderCounts, setSharedOrderCounts] = useState({});
+  const [crossBranchRequests, setCrossBranchRequests] = useState([]);
 
   // Check if branch uses Phonthong layout (ໂພນຕ້ອງ / JmartDD)
   const isPhonthong = isPhonthongStyleBranch(selectedBranch);
@@ -368,6 +379,61 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
     fetchData();
   }, [fetchData]);
 
+  // Fetch cross-branch requisition history & live status for Phonthong branches
+  const fetchCrossBranchRequests = useCallback(async () => {
+    if (!isPhonthong || !selectedBranch) {
+      setCrossBranchRequests([]);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('store_requests')
+        .select('*')
+        .eq('branch_id', selectedBranch)
+        .eq('request_type', REQUEST_TYPE_CROSS)
+        .order('created_at', { ascending: false })
+        .limit(500);
+
+      if (error) {
+        if (!isMissingCrossBranchColumnError(error)) {
+          console.error('[CrossBranch] fetch error:', error);
+        }
+        return;
+      }
+      setCrossBranchRequests(data || []);
+    } catch (err) {
+      console.error('[CrossBranch] fetch exception:', err);
+    }
+  }, [isPhonthong, selectedBranch]);
+
+  useEffect(() => {
+    fetchCrossBranchRequests();
+  }, [fetchCrossBranchRequests]);
+
+  const crossBranchStatusMap = useMemo(
+    () => buildCrossBranchStatusMap(crossBranchRequests),
+    [crossBranchRequests]
+  );
+
+  const crossBranchDashboardCounts = useMemo(() => {
+    if (!isPhonthong) return { readyCount: 0, pendingCount: 0, inboundReadyCount: 0 };
+    const readyBarcodes = new Set();
+    for (const r of results) {
+      if (r.barcode && Number(r.sivilayWarehouseQty || 0) > 0) {
+        readyBarcodes.add(r.barcode);
+      }
+    }
+    const pendingCount = crossBranchRequests.filter((r) => r.status === 'pending').length;
+    const inboundReadyCount = crossBranchRequests.filter(
+      (r) => (r.status === 'accepted' || r.status === 'approved') && !r.store_confirmed_at
+    ).length;
+    return {
+      readyCount: readyBarcodes.size,
+      pendingCount,
+      inboundReadyCount,
+    };
+  }, [isPhonthong, results, crossBranchRequests]);
+
   // ============================================================
   // Auto Auto-Assign Rack Location (สาขา ໂພນຕ້ອງ & JmartDD)
   // ============================================================
@@ -586,12 +652,31 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
 
           if (
             rowBranch &&
-            rowBranch !== selectedBranch
+            rowBranch !== selectedBranch &&
+            !(isPhonthong && rowBranch === CROSS_BRANCH_DEFAULT_TARGET)
           ) {
             return;
           }
 
           triggerRefresh();
+        }
+      )
+
+      // ========================================================
+      // 2b. Phonthong RO Counts/Orders sync across devices
+      // ========================================================
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'store_ro_counts'
+        },
+        (payload) => {
+          if (!isPhonthong) return;
+          const rowBranch = payload.new?.branch_id || payload.old?.branch_id;
+          if (rowBranch && rowBranch !== selectedBranch) return;
+          setRoCountsRefreshNonce((n) => n + 1);
         }
       )
 
@@ -628,7 +713,52 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
       supabase.removeChannel(channel);
     };
 
-  }, [selectedBranch, fetchData]);
+  }, [selectedBranch, fetchData, isPhonthong]);
+
+  // Dedicated Realtime + Focus sync for Cross-Branch Requisitions (isolated from fetchData/masterDataMap)
+  useEffect(() => {
+    if (!isPhonthong || !selectedBranch) return;
+
+    let xbDebounce = null;
+    const scheduleSync = () => {
+      if (xbDebounce) clearTimeout(xbDebounce);
+      xbDebounce = setTimeout(() => {
+        fetchCrossBranchRequests();
+      }, 250);
+    };
+
+    const channel = supabase
+      .channel(`xb_req_rt_${selectedBranch}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'store_requests',
+          filter: `branch_id=eq.${selectedBranch}`,
+        },
+        () => {
+          scheduleSync();
+        }
+      )
+      .subscribe();
+
+    const handleResumeSync = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleSync();
+      }
+    };
+
+    window.addEventListener('focus', scheduleSync);
+    document.addEventListener('visibilitychange', handleResumeSync);
+
+    return () => {
+      if (xbDebounce) clearTimeout(xbDebounce);
+      window.removeEventListener('focus', scheduleSync);
+      document.removeEventListener('visibilitychange', handleResumeSync);
+      supabase.removeChannel(channel);
+    };
+  }, [isPhonthong, selectedBranch, fetchCrossBranchRequests]);
 
   // ============================================================
   // Update qty in local state
@@ -1046,6 +1176,14 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
             ? () => setShowRackAuditor(true)
             : null
         }
+        onOpenCrossBranchRequest={
+          isPhonthong
+            ? () => setShowCrossBranchModal(true)
+            : null
+        }
+        crossBranchReadyCount={crossBranchDashboardCounts.readyCount}
+        crossBranchPendingCount={crossBranchDashboardCounts.pendingCount}
+        crossBranchInboundReadyCount={crossBranchDashboardCounts.inboundReadyCount}
       />
 
       {/* Real Table */}
@@ -1060,8 +1198,13 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
         filterStatus={filterStatus}
         onFilterChange={setFilterStatus}
         dbSource="supabase"
-        onRefresh={fetchData}
+        onRefresh={() => {
+          fetchData();
+          fetchCrossBranchRequests();
+          setRoCountsRefreshNonce((n) => n + 1);
+        }}
         refreshTrigger={refreshTrigger}
+        roCountsRefreshTrigger={roCountsRefreshNonce}
         onUpdateRowQty={handleUpdateRowQty}
         currentUser={
           currentUser || {
@@ -1072,6 +1215,8 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
         }
         currentBranch={selectedBranch}
         onAddNewProduct={handleAddNewProduct}
+        onOrderCountsSync={setSharedOrderCounts}
+        crossBranchStatusMap={crossBranchStatusMap}
       />
 
       {/* ໂພນຕ້ອງ ເທົ່ານັ້ນ */}
@@ -1083,6 +1228,25 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch }
           }
           inventoryData={results}
           branchName={selectedBranch}
+        />
+      )}
+
+      {showCrossBranchModal && isPhonthong && (
+        <CrossBranchRequestModal
+          isOpen={showCrossBranchModal}
+          onClose={() => setShowCrossBranchModal(false)}
+          inventoryData={results}
+          orderCounts={sharedOrderCounts}
+          sourceBranch={selectedBranch}
+          targetBranch={CROSS_BRANCH_DEFAULT_TARGET}
+          currentUser={currentUser}
+          crossBranchRequests={crossBranchRequests}
+          onSubmitted={async (batchId) => {
+            await fetchCrossBranchRequests(batchId);
+            setRoCountsRefreshNonce((n) => n + 1);
+          }}
+          onRefreshRequests={fetchCrossBranchRequests}
+          onOpenInbox={onOpenStoreInbox}
         />
       )}
 

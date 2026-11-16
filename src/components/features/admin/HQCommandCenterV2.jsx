@@ -1944,7 +1944,7 @@ const HQCommandCenterV2 = ({ onBack }) => {
             let rows = [];
             if (activeTab === 'requests') {
                 let q = supabase.from('store_requests')
-                    .select('id, branch_id, status, created_at, updated_at, request_by, accepted_by, product_name, barcode, qty, batch_id, stock_at_request, store_confirmed_at, store_confirmed_by')
+                    .select('*')
                     .order('created_at', { ascending: false });
                 if (startDate) q = q.gte('created_at', `${startDate}T00:00:00`);
                 if (endDate) q = q.lte('created_at', `${endDate}T23:59:59`);
@@ -1977,8 +1977,9 @@ const HQCommandCenterV2 = ({ onBack }) => {
 
             } else if (activeTab === 'store_edits') {
                 // 🌟 ດຶງ store_requests ທັງໝົດທີ່ສາງຕອບຮັບແລ້ວ (ທັງທີ່ກົດຮັບແລ້ວ ແລະ ຄ້າງໜ້າຮ້ານກົດຮັບ)
+                // ໝາຍເຫດ: ແຍກ cross_branch ອອກຈາກ store_edits ເພື່ອບໍ່ໃຫ້ເວລາຂົນສົ່ງຂ້າມສາຂາທຳໃຫ້ SLA ໜ້າຮ້ານພາຍໃນສາຂາຜິດພ້ຽນ
                 let q = supabase.from('store_requests')
-                    .select('id, branch_id, status, created_at, updated_at, request_by, accepted_by, product_name, barcode, qty, batch_id, stock_at_request, store_confirmed_at, store_confirmed_by')
+                    .select('*')
                     .in('status', ['accepted', 'approved'])
                     .order('created_at', { ascending: false });
 
@@ -1986,7 +1987,8 @@ const HQCommandCenterV2 = ({ onBack }) => {
                 // เพื่อให้ครอบคลุมช่วงวันที่เลือก ดึงตาม created_at หรือ updated_at
                 if (startDate) q = q.gte('created_at', `${startDate}T00:00:00`);
                 if (endDate) q = q.lte('created_at', `${endDate}T23:59:59`);
-                const storeRequestsList = await fetchAllChunks(q);
+                const rawStoreRequestsList = await fetchAllChunks(q);
+                const storeRequestsList = (rawStoreRequestsList || []).filter(r => r.request_type !== 'cross_branch');
 
                 // พยายามดึง store_inventory_history มาจับคู่เพื่อเอาข้อมูล shelf, tags, process_time ถ้ามี
                 const batchIds = [...new Set((storeRequestsList || []).map(r => r.batch_id).filter(Boolean))];

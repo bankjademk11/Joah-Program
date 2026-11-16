@@ -1,4 +1,4 @@
-import { History, RotateCw, Sun, Moon, X, ShieldCheck, Database, Menu, Home, Mail, LogOut, LayoutGrid } from 'lucide-react';
+import { History, RotateCw, Sun, Moon, X, ShieldCheck, Database, Menu, Home, Mail, LogOut, LayoutGrid, Truck, MessageSquare, ArrowRight } from 'lucide-react';
 import LowStockBell from '../ui/LowStockBell';
 import joahLogo from '../../assets/favicon-full-transparent.png';
 import laosFlag from '../../assets/Laos.png';
@@ -7,6 +7,12 @@ import { supabase } from '../../utils/supabaseClient';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import notificationSound from '../../assets/notification_compact.mp3';
+import phonthongToSivilaiSound from '../../assets/JmartPTNoticatoin_with_notification_front_back.mp3';
+import {
+    groupCrossBranchBatches,
+    isCrossBranchRequest,
+    isMissingCrossBranchColumnError,
+} from '../../utils/crossBranchRequest';
 
 const STORE_STEPS = ['store-inventory-mockup', 'store-request', 'store-request-by-rack'];
 
@@ -27,10 +33,14 @@ const Navbar = ({
     onOpenAppLauncher
 }) => {
     const [pendingCount, setPendingCount] = useState(0);
+    const [crossBranchPendingCount, setCrossBranchPendingCount] = useState(0);
+    const [crossBranchAlert, setCrossBranchAlert] = useState(null);
+    const crossAlertAggregatorRef = useRef({ timer: null, batchMap: {} });
     const prevPendingCountRef = useRef(0);
     const isFirstLoadRef = useRef(true);
     const lastSoundTimeRef = useRef(0);
     const shouldPlaySoundRef = useRef(false);
+    const soundTypeRef = useRef('default');
     const [soundTrigger, setSoundTrigger] = useState(0);
 
     // ── 🔄 Auto Update Detection ──────────────────────────────────────────────
@@ -93,8 +103,11 @@ const Navbar = ({
             shouldPlaySoundRef.current &&
             canPlaySound) {
             try {
-                const audio = new Audio(notificationSound);
-                audio.volume = 0.8;
+                const soundSrc = soundTypeRef.current === 'cross_pt_to_svl'
+                    ? phonthongToSivilaiSound
+                    : notificationSound;
+                const audio = new Audio(soundSrc);
+                audio.volume = 0.85;
                 audio.play().catch(e => console.error("Audio play failed", e));
                 lastSoundTimeRef.current = now;
             } catch (error) {
@@ -104,6 +117,7 @@ const Navbar = ({
 
         // Reset sound flag
         shouldPlaySoundRef.current = false;
+        soundTypeRef.current = 'default';
     }, [soundTrigger, step]);
 
     // Keep track of counts
@@ -116,6 +130,7 @@ const Navbar = ({
 
 
     const isStoreMode = STORE_STEPS.includes(step);
+    const isWarehouseOrHQ = currentUser?.role === 'HQ' || currentUser?.workplace === 'back';
 
     const fetchPendingCount = useCallback(async () => {
         try {
@@ -124,75 +139,217 @@ const Navbar = ({
             const userName = currentUser?.name || 'Store Staff';
             const userId = currentUser?.id;
 
-            let query = supabase
-                .from('store_requests')
-                .select('*', { count: 'exact', head: true });
+            if (isStoreMode || !isWarehouseOrHQ) {
+                // Store / Front-end view: count accepted requests waiting for confirmation at THIS branch
+                const buildStoreQuery = (includeCrossBranch) => {
+                    let query = supabase
+                        .from('store_requests')
+                        .select('*', { count: 'exact', head: true })
+                        .eq('status', 'accepted')
+                        .is('store_confirmed_at', null)
+                        .gte('created_at', '2026-10-01T00:00:00.000Z');
 
-            if (isStoreMode) {
-                // Store pages: count accepted requests waiting for store confirmation for THIS user
-                query = query.eq('status', 'accepted').is('store_confirmed_at', null)
-                    .gte('created_at', '2026-10-01T00:00:00.000Z');
+                    if (includeCrossBranch) {
+                        const userFilter = userId
+                            ? `request_type.eq.cross_branch,request_by.ilike.%${userName}%,request_by.ilike.%${userId}%`
+                            : `request_type.eq.cross_branch,request_by.ilike.%${userName}%`;
+                        query = query.or(userFilter);
+                    } else {
+                        if (userId) {
+                            query = query.or(`request_by.ilike.%${userName}%,request_by.ilike.%${userId}%`);
+                        } else {
+                            query = query.ilike('request_by', `%${userName}%`);
+                        }
+                    }
 
-                if (userId) {
-                    query = query.or(`request_by.ilike.%${userName}%,request_by.ilike.%${userId}%`);
-                } else {
-                    query = query.ilike('request_by', `%${userName}%`);
+                    if (userBranch) query = query.eq('branch_id', userBranch);
+                    return query;
+                };
+
+                let { count, error } = await buildStoreQuery(true);
+                if (error && isMissingCrossBranchColumnError(error)) {
+                    const fallbackRes = await buildStoreQuery(false);
+                    count = fallbackRes.count;
+                    error = fallbackRes.error;
                 }
-
-                // Keep branch filter as a safety boundary
-                if (userBranch) query = query.eq('branch_id', userBranch);
-            } else {
-                // Inventory/HQ page: count pending requests
-                query = query.eq('status', 'pending');
-                if (!isHQ && userBranch) query = query.eq('branch_id', userBranch);
+                if (!error) {
+                    setPendingCount(count || 0);
+                    setCrossBranchPendingCount(0);
+                }
+                return;
             }
 
-            const { count, error } = await query;
-            if (!error) setPendingCount(count || 0);
+            // Warehouse / Back-office / HQ view: count same-branch pending + incoming cross-branch pending targeting this branch
+            const buildWhQuery = (includeTargetBranch) => {
+                let query = supabase
+                    .from('store_requests')
+                    .select('id, batch_id, branch_id, target_branch_id, request_type, status, request_by, request_note, qty, created_at')
+                    .eq('status', 'pending')
+                    .order('created_at', { ascending: false })
+                    .limit(300);
+
+                if (!isHQ && userBranch) {
+                    if (includeTargetBranch) {
+                        query = query.or(`branch_id.eq.${userBranch},target_branch_id.eq.${userBranch}`);
+                    } else {
+                        query = query.eq('branch_id', userBranch);
+                    }
+                }
+                return query;
+            };
+
+            let { data, error } = await buildWhQuery(true);
+            if (error && isMissingCrossBranchColumnError(error)) {
+                let legacyQuery = supabase
+                    .from('store_requests')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('status', 'pending');
+                if (!isHQ && userBranch) legacyQuery = legacyQuery.eq('branch_id', userBranch);
+                const fallbackRes = await legacyQuery;
+                if (!fallbackRes.error) {
+                    setPendingCount(fallbackRes.count || 0);
+                    setCrossBranchPendingCount(0);
+                }
+                return;
+            }
+
+            if (!error && data) {
+                const relevant = data.filter((row) => {
+                    if (isHQ) return true;
+                    if (!userBranch) return true;
+                    if (isCrossBranchRequest(row)) {
+                        return row.target_branch_id === userBranch;
+                    }
+                    return row.branch_id === userBranch;
+                });
+
+                const crossRows = relevant.filter((row) => isCrossBranchRequest(row));
+                const crossBatches = groupCrossBranchBatches(crossRows);
+                setPendingCount(relevant.length);
+                setCrossBranchPendingCount(crossBatches.length);
+            }
         } catch (err) {
             console.error(err);
         }
-    }, [currentUser, isStoreMode]);
+    }, [currentUser, isStoreMode, isWarehouseOrHQ]);
 
     useEffect(() => {
         fetchPendingCount();
 
         const debounceTimer = { current: null };
 
+        const queueCrossBranchAlert = (kind, row) => {
+            const batchKey = kind === 'inbound_request'
+                ? (row.batch_id || `single_${row.id}`)
+                : `${row.status}_${row.batch_id || row.id}`;
+            const map = crossAlertAggregatorRef.current.batchMap;
+
+            if (!map[batchKey]) {
+                map[batchKey] = kind === 'inbound_request'
+                    ? {
+                        kind: 'inbound_request',
+                        batchId: batchKey,
+                        sourceBranch: row.branch_id,
+                        targetBranch: row.target_branch_id,
+                        requestBy: row.request_by,
+                        requestNote: row.request_note || '',
+                        itemCount: 0,
+                        totalQty: 0,
+                        createdAt: row.created_at,
+                    }
+                    : {
+                        kind: 'response',
+                        status: row.status,
+                        batchId: row.batch_id || `REQ-${row.id}`,
+                        sourceBranch: row.branch_id,
+                        targetBranch: row.target_branch_id,
+                        acceptedBy: row.accepted_by,
+                        replyNote: row.reply_note || '',
+                        itemCount: 0,
+                        totalQty: 0,
+                    };
+            }
+
+            map[batchKey].itemCount += 1;
+            map[batchKey].totalQty += Number(row.qty || 0);
+            if (kind === 'inbound_request' && !map[batchKey].requestNote && row.request_note) {
+                map[batchKey].requestNote = row.request_note;
+            }
+            if (kind === 'response' && !map[batchKey].replyNote && row.reply_note) {
+                map[batchKey].replyNote = row.reply_note;
+            }
+
+            if (crossAlertAggregatorRef.current.timer) {
+                clearTimeout(crossAlertAggregatorRef.current.timer);
+            }
+            crossAlertAggregatorRef.current.timer = setTimeout(() => {
+                const batches = Object.values(crossAlertAggregatorRef.current.batchMap);
+                crossAlertAggregatorRef.current.batchMap = {};
+                const latest = batches[batches.length - 1];
+                if (latest) setCrossBranchAlert(latest);
+            }, 400);
+        };
+
         const subscription = supabase
             .channel('store_requests_count')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'store_requests' }, (payload) => {
-                const { eventType, new: newData, old: oldData } = payload;
+                const { eventType, new: newData } = payload;
                 const isWarehouseStaff = currentUser?.role === 'HQ' || currentUser?.workplace === 'back';
+                const isHQ = currentUser?.role === 'HQ';
                 const userBranch = currentUser?.branch_id;
+                const userName = currentUser?.name;
+                const userId = currentUser?.id;
 
                 let isRelevant = false;
+                let selectedSoundType = 'default';
+                const isCross = isCrossBranchRequest(newData);
 
                 if (isWarehouseStaff) {
-                    // Warehouse/HQ cares about NEW pending requests coming in
-                    if (eventType === 'INSERT' && newData.status === 'pending') {
-                        if (!userBranch || newData.branch_id === userBranch) isRelevant = true;
+                    // 1. Warehouse/HQ cares about NEW pending requests targeting their branch
+                    if (eventType === 'INSERT' && newData?.status === 'pending') {
+                        if (isCross) {
+                            if (isHQ || !userBranch || newData.target_branch_id === userBranch) {
+                                isRelevant = true;
+                                if (newData.target_branch_id === 'ສີວິໄລ' || newData.branch_id === 'ໂພນຕ້ອງ') {
+                                    selectedSoundType = 'cross_pt_to_svl';
+                                }
+                                queueCrossBranchAlert('inbound_request', newData);
+                            }
+                        } else if (!userBranch || newData.branch_id === userBranch) {
+                            isRelevant = true;
+                        }
+                    }
+
+                    // 2. Also notify requester branch back-office if a cross-branch order gets accepted/rejected
+                    if (isCross && eventType === 'UPDATE' && (newData?.status === 'accepted' || newData?.status === 'rejected')) {
+                        if (userBranch && newData.branch_id === userBranch && newData.target_branch_id !== userBranch) {
+                            isRelevant = true;
+                            queueCrossBranchAlert('response', newData);
+                        }
                     }
                 } else {
-                    // Store ('front') cares about their requests being ACCEPTED by HQ
-                    const userName = currentUser?.name;
-                    const userId = currentUser?.id;
-
-                    if (eventType === 'UPDATE' && newData.status === 'accepted') {
-                        // Match by ID in the string or just the name
-                        const reqBy = newData.request_by || '';
-                        const matchesUser = (userId && reqBy.includes(`(${userId})`)) || (userName && reqBy.includes(userName));
-
-                        if (matchesUser) isRelevant = true;
+                    // Store ('front') cares about their requests (or branch cross-branch requests) being ACCEPTED/REJECTED
+                    if (eventType === 'UPDATE' && newData) {
+                        if (isCross && userBranch && newData.branch_id === userBranch && (newData.status === 'accepted' || newData.status === 'rejected')) {
+                            isRelevant = true;
+                            queueCrossBranchAlert('response', newData);
+                        } else if (!isCross && newData.status === 'accepted') {
+                            const reqBy = newData.request_by || '';
+                            const matchesUser = (userId && reqBy.includes(`(${userId})`)) || (userName && reqBy.includes(userName));
+                            if (matchesUser && (!userBranch || newData.branch_id === userBranch)) {
+                                isRelevant = true;
+                            }
+                        }
                     }
                 }
 
                 if (isRelevant) {
                     console.log('🔔 Relevant notification event:', eventType, newData);
                     shouldPlaySoundRef.current = true;
+                    soundTypeRef.current = selectedSoundType;
                     setSoundTrigger(prev => prev + 1); // <--- Trigger the sound effect
                     if (debounceTimer.current) clearTimeout(debounceTimer.current);
-                    debounceTimer.current = setTimeout(fetchPendingCount, 1000);
+                    debounceTimer.current = setTimeout(fetchPendingCount, 800);
                 } else {
                     if (debounceTimer.current) clearTimeout(debounceTimer.current);
                     debounceTimer.current = setTimeout(fetchPendingCount, 1000);
@@ -202,9 +359,10 @@ const Navbar = ({
 
         return () => {
             if (debounceTimer.current) clearTimeout(debounceTimer.current);
+            if (crossAlertAggregatorRef.current.timer) clearTimeout(crossAlertAggregatorRef.current.timer);
             subscription.unsubscribe();
         };
-    }, [fetchPendingCount]);
+    }, [fetchPendingCount, currentUser]);
 
     // Language toggle
     const { language, toggleLanguage, t } = useLanguage();
@@ -290,23 +448,45 @@ const Navbar = ({
 
                     {/* === RIGHT: Actions Section === */}
                     <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4">
+                        {/* Cross-Branch Urgent Pill for Warehouse Staff / HQ */}
+                        {!isStoreMode && isWarehouseOrHQ && crossBranchPendingCount > 0 && (
+                            <button
+                                onClick={() => onOpenRequests?.({ tab: 'cross' })}
+                                className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-gradient-to-r from-sky-600 to-blue-600 text-white text-[10px] sm:text-xs font-black shadow-lg shadow-sky-500/30 hover:scale-105 active:scale-95 transition-all animate-pulse"
+                                title="ມີຄຳຂໍໂອນຂ້າມສາຂາເຂົ້າໃໝ່"
+                            >
+                                <Truck size={14} className="shrink-0" />
+                                <span className="hidden md:inline">ຄຳຂໍຂ້າມສາຂາ</span>
+                                <span className="px-1.5 py-0.5 rounded-full bg-amber-300 text-slate-900 text-[10px] font-black leading-none">
+                                    {crossBranchPendingCount}
+                                </span>
+                            </button>
+                        )}
+
                         {/* Notifications */}
-                        {['results', 'store-inventory-mockup', 'store-request', 'store-request-by-rack'].includes(step) && (
+                        {(['results', 'store-inventory-mockup', 'store-request', 'store-request-by-rack'].includes(step) ||
+                            (step === 'upload' && (isWarehouseOrHQ || pendingCount > 0))) && (
                             <div
                                 className="relative group cursor-pointer"
-                                onClick={isStoreMode ? onOpenStoreInbox : onOpenRequests}
-                                title={isStoreMode ? 'ຂອງທີ່ສາງອະນຸມັດ · ລໍຖ້າຢືນຢັນ' : 'ຈັດການ Store Requests'}
+                                onClick={() => {
+                                    if (isStoreMode || !isWarehouseOrHQ) {
+                                        onOpenStoreInbox?.();
+                                    } else {
+                                        onOpenRequests?.({ tab: crossBranchPendingCount > 0 ? 'auto' : 'same' });
+                                    }
+                                }}
+                                title={(isStoreMode || !isWarehouseOrHQ) ? 'ຂອງທີ່ສາງອະນຸມັດ · ລໍຖ້າຢືນຢັນ' : 'ຈັດການ Store Requests (ພາຍໃນ & ຂ້າມສາຂາ)'}
                             >
                                 <div className={`p-2 sm:p-3 rounded-full transition-all relative ${pendingCount > 0
                                     ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/40 ring-4 ring-emerald-500/30 animate-pulse'
-                                    : isStoreMode
+                                    : (isStoreMode || !isWarehouseOrHQ)
                                         ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-100 dark:group-hover:bg-emerald-900/40'
                                         : 'bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-blue-50 dark:group-hover:bg-blue-500/10 group-hover:text-blue-600 dark:group-hover:text-blue-400'
                                     }`}>
                                     <Mail size={20} className={`sm:w-6 sm:h-6 ${pendingCount > 0 ? 'animate-bounce' : ''}`} />
                                 </div>
                                 {pendingCount > 0 && (
-                                    <div className={`absolute -top-1 -right-1 min-w-[20px] h-[20px] sm:w-6 sm:h-6 text-white text-[10px] sm:text-[11px] font-black rounded-full flex items-center justify-center px-1 border-2 border-white dark:border-slate-950 shadow-md ${isStoreMode ? 'bg-emerald-600' : 'bg-rose-500'
+                                    <div className={`absolute -top-1 -right-1 min-w-[20px] h-[20px] sm:w-6 sm:h-6 text-white text-[10px] sm:text-[11px] font-black rounded-full flex items-center justify-center px-1 border-2 border-white dark:border-slate-950 shadow-md ${(isStoreMode || !isWarehouseOrHQ) ? 'bg-emerald-600' : 'bg-rose-500'
                                         }`}>
                                         {pendingCount > 99 ? '99+' : pendingCount}
                                     </div>
@@ -432,6 +612,87 @@ const Navbar = ({
                     </div>
                 </div>
             </div>
+
+            {/* ── Real-time Cross-Branch Message Alert Card ────────────────── */}
+            {crossBranchAlert && (
+                <div className="fixed top-20 sm:top-24 right-4 z-[95] w-[calc(100vw-2rem)] max-w-md animate-fade-in-up">
+                    <div className={`rounded-2xl shadow-2xl border-2 p-4 backdrop-blur-xl ${
+                        crossBranchAlert.kind === 'inbound_request'
+                            ? 'bg-gradient-to-br from-sky-600 to-blue-700 border-sky-300/60 text-white'
+                            : crossBranchAlert.status === 'accepted'
+                                ? 'bg-gradient-to-br from-emerald-600 to-teal-700 border-emerald-300/60 text-white'
+                                : 'bg-gradient-to-br from-rose-600 to-red-700 border-rose-300/60 text-white'
+                    }`}>
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="p-2 rounded-xl bg-white/20 shrink-0">
+                                    <Truck size={18} />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-xs font-black uppercase tracking-wider opacity-90 flex items-center gap-1">
+                                        {crossBranchAlert.kind === 'inbound_request'
+                                            ? <><span>ຂໍ້ຄວາມຂໍເບີກຂ້າມສາຂາ:</span> <span>{crossBranchAlert.sourceBranch}</span> <ArrowRight size={11} /> <span>{crossBranchAlert.targetBranch}</span></>
+                                            : crossBranchAlert.status === 'accepted'
+                                                ? `${crossBranchAlert.targetBranch} ອະນຸມັດຄຳຂໍແລ້ວ`
+                                                : `${crossBranchAlert.targetBranch} ປະຕິເສດຄຳຂໍ`}
+                                    </p>
+                                    <p className="text-sm font-black truncate mt-0.5">
+                                        {crossBranchAlert.itemCount} ລາຍການ · {crossBranchAlert.totalQty} ຊິ້ນ
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setCrossBranchAlert(null)}
+                                className="p-1 rounded-lg bg-white/15 hover:bg-white/25 transition-colors shrink-0"
+                            >
+                                <X size={15} />
+                            </button>
+                        </div>
+
+                        {(crossBranchAlert.requestNote || crossBranchAlert.replyNote || crossBranchAlert.requestBy || crossBranchAlert.acceptedBy) && (
+                            <div className="mt-2.5 p-2.5 rounded-xl bg-black/20 text-xs space-y-1">
+                                {crossBranchAlert.requestBy && crossBranchAlert.kind === 'inbound_request' && (
+                                    <p className="font-bold opacity-90">👤 ຜູ້ສົ່ງ: {crossBranchAlert.requestBy}</p>
+                                )}
+                                {crossBranchAlert.acceptedBy && crossBranchAlert.kind === 'response' && (
+                                    <p className="font-bold opacity-90">👤 ດຳເນີນການໂດຍ: {crossBranchAlert.acceptedBy}</p>
+                                )}
+                                {(crossBranchAlert.requestNote || crossBranchAlert.replyNote) && (
+                                    <p className="font-bold flex items-start gap-1.5">
+                                        <MessageSquare size={13} className="shrink-0 mt-0.5" />
+                                        <span>"{crossBranchAlert.requestNote || crossBranchAlert.replyNote}"</span>
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="mt-3 flex items-center justify-end gap-2">
+                            <button
+                                onClick={() => setCrossBranchAlert(null)}
+                                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold transition-colors"
+                            >
+                                ປິດ
+                            </button>
+                            <button
+                                onClick={() => {
+                                    const kind = crossBranchAlert.kind;
+                                    setCrossBranchAlert(null);
+                                    if (kind === 'inbound_request' && isWarehouseOrHQ) {
+                                        onOpenRequests?.({ tab: 'cross' });
+                                    } else {
+                                        onOpenStoreInbox?.();
+                                    }
+                                }}
+                                className="px-4 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-black shadow-md hover:scale-105 active:scale-95 transition-all"
+                            >
+                                {crossBranchAlert.kind === 'inbound_request'
+                                    ? 'ເປີດເບິ່ງ & ຈັດສິນຄ້າ →'
+                                    : 'ເປີດ Inbox ກົດຮັບ →'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* LED Border Animation Styles */}
             <style>{`

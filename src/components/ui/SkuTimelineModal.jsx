@@ -9,6 +9,7 @@ import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { supabase } from '../../utils/supabaseClient';
 import { useLowStock } from '../../contexts/LowStockContext';
+import { getWarehouseBranchForRequest, isCrossBranchRequest, isMissingCrossBranchColumnError } from '../../utils/crossBranchRequest';
 
 export default function SkuTimelineModal({ barcode, itemName, currentBranch: propsBranch, isOpen, onClose }) {
     const { viewingBranch } = useLowStock();
@@ -91,18 +92,28 @@ export default function SkuTimelineModal({ barcode, itemName, currentBranch: pro
                     .limit(100);
                 // No branch_id filter — column may not exist; filter in JS below
 
-                // 4. Fetch Store Requests
-                // ✅ store_requests HAS branch_id (confirmed from HQCommandCenter)
-                let requestsQuery = supabase
-                    .from('store_requests')
-                    .select('id, branch_id, status, created_at, updated_at, request_by, accepted_by, product_name, barcode, qty, batch_id, stock_at_request')
-                    .eq('barcode', targetBc)
-                    .order('created_at', { ascending: false })
-                    .limit(100);
-
-                if (branchFilter) {
-                    requestsQuery = requestsQuery.eq('branch_id', branchFilter);
-                }
+                // 4. Fetch Store Requests (including outbound/inbound cross-branch requests)
+                const fetchRequests = async () => {
+                    const buildReq = (withCrossTarget) => {
+                        let q = supabase
+                            .from('store_requests')
+                            .select('*')
+                            .eq('barcode', targetBc)
+                            .order('created_at', { ascending: false })
+                            .limit(100);
+                        if (branchFilter) {
+                            q = withCrossTarget
+                                ? q.or(`branch_id.eq.${branchFilter},target_branch_id.eq.${branchFilter}`)
+                                : q.eq('branch_id', branchFilter);
+                        }
+                        return q;
+                    };
+                    const res = await buildReq(Boolean(branchFilter));
+                    if (res.error && branchFilter && isMissingCrossBranchColumnError(res.error)) {
+                        return buildReq(false);
+                    }
+                    return res;
+                };
 
                 // 5. Fetch DC Log Imports
                 // ✅ store_dc_log does NOT have branch_id — filter in JS below
@@ -146,7 +157,7 @@ export default function SkuTimelineModal({ barcode, itemName, currentBranch: pro
                     salesQuery,
                     storeHistoryQuery,
                     whHistoryQuery,
-                    requestsQuery,
+                    fetchRequests(),
                     dcHistoryQuery,
                     liveStoreQuery,
                     liveDcQuery
@@ -251,18 +262,32 @@ export default function SkuTimelineModal({ barcode, itemName, currentBranch: pro
                 // Process Request Events (from store_requests)
                 (reqData || []).forEach(r => {
                     const eventTime = r.created_at;
+                    const isCross = isCrossBranchRequest(r);
+                    const targetBranch = isCross ? getWarehouseBranchForRequest(r) : null;
+                    const noteParts = [
+                        `ຈຳນວນຂໍເບີກ: ${r.qty} ຊິ້ນ`,
+                        `ບິນ: ${r.batch_id || r.doc_no || '-'}`,
+                        `ຢືນຢັນແລ້ວ: ${r.store_confirmed_at ? 'ແມ່ນ' : 'ຍັງບໍ່ຢືນຢັນ'}`,
+                    ];
+                    if (isCross && r.request_note) noteParts.push(`ຂໍ້ຄວາມຂໍເບີກ: ${r.request_note}`);
+                    if (isCross && r.reply_note) noteParts.push(`ຕອບກັບ: ${r.reply_note}`);
+
                     timeline.push({
                         id: `req-${r.id}`,
                         timestamp: new Date(eventTime).getTime(),
                         timeStr: eventTime,
                         type: 'request',
                         category: 'request',
-                        titleLao: `📋 ໃບຂໍເບີກ Request DC (${r.status || 'Pending'})`,
+                        titleLao: isCross
+                            ? `🚚 ຂໍເບີກຂ້າມສາຂາ ${r.branch_id || ''} → ${targetBranch} (${r.status || 'Pending'})`
+                            : `📋 ໃບຂໍເບີກ Request DC (${r.status || 'Pending'})`,
                         delta: Number(r.qty || 0),
-                        details: `ຈຳນວນຂໍເບີກ: ${r.qty} ຊິ້ນ | ບິນ: ${r.batch_id || r.doc_no || '-'} | ຢືນຢັນແລ້ວ: ${r.store_confirmed_at ? 'ແມ່ນ' : 'ຍັງບໍ່ຢືນຢັນ'}`,
+                        details: noteParts.join(' | '),
                         actor: r.request_by || r.requested_by || 'ພະນັກງານໜ້າຮ້ານ',
-                        badgeColor: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20',
-                        icon: FileSpreadsheet,
+                        badgeColor: isCross
+                            ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'
+                            : 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20',
+                        icon: isCross ? Truck : FileSpreadsheet,
                     });
                 });
 

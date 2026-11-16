@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { X, CheckCircle, Package, ChevronDown, ChevronUp, RotateCw, Mail, Clock, MapPin, ArrowRight, ScanLine, Bell, Sparkles, Inbox, Search } from 'lucide-react';
+import { X, CheckCircle, Package, ChevronDown, ChevronUp, RotateCw, Mail, Clock, MapPin, ArrowRight, ScanLine, Bell, Sparkles, Inbox, Search, Truck, MessageSquare, Printer } from 'lucide-react';
 import { supabase } from '../../../utils/supabaseClient';
 import { logStoreInventoryHistory } from '../../../utils/supabaseSync';
+import { CROSS_BRANCH_DEFAULT_TARGET, formatUserActor, isCrossBranchRequest, isMissingCrossBranchColumnError } from '../../../utils/crossBranchRequest';
+import { printA4RequisitionDocument } from '../../../utils/crossBranchPrint';
 import { useToast } from '../../ui/ToastProvider';
 import confetti from 'canvas-confetti';
 import BarcodeScannerModal from '../../ui/BarcodeScannerModal';
@@ -277,37 +279,73 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
       const userName = currentUser?.name || 'Store Staff';
       const userId = currentUser?.id;
 
-      let query = supabase
-        .from('store_requests')
-        .select('*')
-        .eq('status', 'accepted')
-        .is('store_confirmed_at', null)
-        .gte('created_at', '2026-10-01T00:00:00.000Z')
-        .order('created_at', { ascending: false });
+      const buildBaseQuery = (includeCrossBranch) => {
+        let query = supabase
+          .from('store_requests')
+          .select('*')
+          .eq('status', 'accepted')
+          .is('store_confirmed_at', null)
+          .gte('created_at', '2026-10-01T00:00:00.000Z')
+          .order('created_at', { ascending: false });
 
-      // 🎯 Match request_by by name OR employee ID (handles "Name (ID)" and "Name (ID) [Rack: X]" formats)
-      if (userId) {
-        query = query.or(`request_by.ilike.%${userName}%,request_by.ilike.%${userId}%`);
-      } else {
-        query = query.ilike('request_by', `%${userName}%`);
+        // 🎯 Match request_by by name OR employee ID, AND show branch-wide approved cross-branch dispatches
+        if (includeCrossBranch) {
+          if (userId) {
+            query = query.or(`request_by.ilike.%${userName}%,request_by.ilike.%${userId}%,request_type.eq.cross_branch`);
+          } else {
+            query = query.or(`request_by.ilike.%${userName}%,request_type.eq.cross_branch`);
+          }
+        } else {
+          if (userId) {
+            query = query.or(`request_by.ilike.%${userName}%,request_by.ilike.%${userId}%`);
+          } else {
+            query = query.ilike('request_by', `%${userName}%`);
+          }
+        }
+
+        if (userBranch) query = query.eq('branch_id', userBranch);
+        return query;
+      };
+
+      let { data, error } = await buildBaseQuery(true);
+      if (error && isMissingCrossBranchColumnError(error)) {
+        const fallbackRes = await buildBaseQuery(false);
+        data = fallbackRes.data;
+        error = fallbackRes.error;
       }
-
-      if (userBranch) query = query.eq('branch_id', userBranch);
-
-      const { data, error } = await query;
       if (error) throw error;
 
       const grouped = {};
       (data || []).forEach(req => {
         const batchKey = req.batch_id || `legacy_${req.id}`;
+        const isCross = isCrossBranchRequest(req);
         if (!grouped[batchKey]) {
           grouped[batchKey] = {
             batch_id: batchKey,
             created_at: req.created_at,
             request_by: req.request_by,
             branch_id: req.branch_id,
+            is_cross_branch: isCross,
+            target_branch_id: req.target_branch_id || (isCross ? CROSS_BRANCH_DEFAULT_TARGET : null),
+            request_note: req.request_note || '',
+            reply_note: req.reply_note || '',
+            accepted_by: req.accepted_by || '',
             items: []
           };
+        } else {
+          if (isCross && !grouped[batchKey].is_cross_branch) {
+            grouped[batchKey].is_cross_branch = true;
+            grouped[batchKey].target_branch_id = req.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET;
+          }
+          if (!grouped[batchKey].request_note && req.request_note) {
+            grouped[batchKey].request_note = req.request_note;
+          }
+          if (!grouped[batchKey].reply_note && req.reply_note) {
+            grouped[batchKey].reply_note = req.reply_note;
+          }
+          if (!grouped[batchKey].accepted_by && req.accepted_by) {
+            grouped[batchKey].accepted_by = req.accepted_by;
+          }
         }
         grouped[batchKey].items.push(req);
       });
@@ -541,6 +579,27 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
   const formatDate = (dateStr) =>
     new Date(dateStr).toLocaleString('lo-LA', { dateStyle: 'medium', timeStyle: 'short' });
 
+  const handlePrintBatch = async (batch) => {
+    try {
+      await printA4RequisitionDocument({
+        title: batch.is_cross_branch ? 'ໃບກວດຮັບສິນຄ້າຂ້າມສາຂາ' : 'ໃບກວດຮັບສິນຄ້າເຂົ້າໜ້າຮ້ານ',
+        batchId: batch.batch_id,
+        createdAt: batch.created_at,
+        sourceBranch: batch.branch_id || userBranch,
+        targetBranch: batch.target_branch_id || (batch.is_cross_branch ? CROSS_BRANCH_DEFAULT_TARGET : (batch.branch_id || userBranch)),
+        isCrossBranch: batch.is_cross_branch,
+        requestBy: batch.request_by,
+        acceptedBy: batch.accepted_by,
+        requestNote: batch.request_note,
+        replyNote: batch.reply_note,
+        items: batch.items || [],
+        printedBy: formatUserActor(currentUser, 'Store Staff'),
+      });
+    } catch (err) {
+      toast.error('ບໍ່ສາມາດພິມເອກະສານໄດ້: ' + err.message);
+    }
+  };
+
   const totalPendingItems = batches.reduce((sum, b) => sum + b.items.length, 0);
 
   return createPortal(
@@ -700,8 +759,22 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
                               <p className={`font-black text-sm sm:text-base font-mono truncate tracking-tight transition-colors ${isExpanded ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-800 dark:text-white'}`}>
                                 {batch.batch_id.startsWith('legacy') ? 'ໃບຄຳຂໍເກົ່າ' : batch.batch_id}
                               </p>
-                              <div className={`p-1.5 rounded-full transition-all ${isExpanded ? 'bg-emerald-500 text-white' : 'text-slate-300 group-hover:text-emerald-400'}`}>
-                                {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePrintBatch(batch);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-900 text-slate-700 dark:text-slate-200 text-[10px] font-black transition-colors"
+                                  title="ພິມໃບກວດຮັບ A4 (ຂາວ-ດຳ)"
+                                >
+                                  <Printer size={12} />
+                                  <span>A4</span>
+                                </button>
+                                <div className={`p-1.5 rounded-full transition-all ${isExpanded ? 'bg-emerald-500 text-white' : 'text-slate-300 group-hover:text-emerald-400'}`}>
+                                  {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                </div>
                               </div>
                             </div>
 
@@ -715,7 +788,34 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
                               <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-900/30 text-[9px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest border border-emerald-100 dark:border-emerald-800">
                                 ✓ Approved
                               </div>
+                              {batch.is_cross_branch && (
+                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-900/30 text-[9px] font-black text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60">
+                                  <Truck size={11} />
+                                  🚚 ຈາກ {batch.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET}
+                                </div>
+                              )}
                             </div>
+
+                            {batch.is_cross_branch && (batch.accepted_by || batch.reply_note || batch.request_note) && (
+                              <div className="mt-2.5 p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/40 space-y-1 text-[11px]">
+                                {batch.accepted_by && (
+                                  <div className="text-slate-600 dark:text-slate-300 font-bold">
+                                    ອະນຸມັດຈັດສົ່ງໂດຍ ({batch.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET}): <span className="font-black text-indigo-700 dark:text-indigo-300">{batch.accepted_by}</span>
+                                  </div>
+                                )}
+                                {batch.reply_note && (
+                                  <div className="flex items-start gap-1.5 text-emerald-700 dark:text-emerald-300 font-bold">
+                                    <MessageSquare size={12} className="shrink-0 mt-0.5" />
+                                    <span>ຂໍ້ຄວາມຈາກ {batch.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET}: {batch.reply_note}</span>
+                                  </div>
+                                )}
+                                {batch.request_note && (
+                                  <div className="text-slate-500 dark:text-slate-400 font-medium">
+                                    ໝາຍເຫດຕອນຂໍເບີກ: {batch.request_note}
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/50">
                               <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 truncate max-w-[120px] sm:max-w-xs">

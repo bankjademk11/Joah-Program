@@ -223,6 +223,7 @@ function AppContent() {
   });
   const [showHistory, setShowHistory] = useState(false);
   const [showStoreRequestManager, setShowStoreRequestManager] = useState(false);
+  const [storeRequestManagerTab, setStoreRequestManagerTab] = useState('same');
   const [showStoreInbox, setShowStoreInbox] = useState(false);
   const [showAppLauncher, setShowAppLauncher] = useState(false);
   const [preFilledBarcode, setPreFilledBarcode] = useState(null);
@@ -1106,7 +1107,10 @@ function AppContent() {
           onShowHistory={() => setShowHistory(true)}
           onReset={handleReset}
           currentUser={user}
-          onOpenRequests={() => setShowStoreRequestManager(true)}
+          onOpenRequests={(opts) => {
+            setStoreRequestManagerTab(opts?.tab || 'same');
+            setShowStoreRequestManager(true);
+          }}
           onOpenStoreInbox={() => setShowStoreInbox(true)}
           onLogout={handleLogout}
           onOpenAppLauncher={() => setShowAppLauncher(true)}
@@ -2015,6 +2019,7 @@ function AppContent() {
               currentUser={user}
               isAdmin={isAdmin}
               initialBranch={adminViewBranch || user?.branch_id || ''}
+              onOpenStoreInbox={() => setShowStoreInbox(true)}
             />
           )}
 
@@ -2401,6 +2406,7 @@ function AppContent() {
             <StoreRequestManager
               onClose={() => setShowStoreRequestManager(false)}
               currentUser={user}
+              initialTab={storeRequestManagerTab}
             />
           )
         }

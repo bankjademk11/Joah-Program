@@ -5,7 +5,7 @@ import {
     Loader2, X, AlertTriangle, Database, MapPin,
     Edit2, Save, Filter, ChevronDown, CheckCircle,
     UploadCloud, FileSpreadsheet, Info, History, Clock,
-    ArrowUpDown, FilterX, HelpCircle, Package, Calendar, User, RotateCw, Plus, Eye, EyeOff, ClipboardList, Sparkles, ScanLine, ZoomIn, CheckCircle2, Tag, Layers, Store, Boxes
+    ArrowUpDown, FilterX, HelpCircle, Package, Calendar, User, RotateCw, Plus, Eye, EyeOff, ClipboardList, Sparkles, ScanLine, ZoomIn, CheckCircle2, Tag, Layers, Store, Boxes, Trash2
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import JoahLogo from '../../../assets/Joah.jpeg';
@@ -33,7 +33,8 @@ import LocationInspector from '../inventory/LocationInspector';
 
 const StoreResultTable = ({
     results, allResults = [], locationFilter, onLocationFilterChange, masterData, rawFile, locationSheetName, filterStatus,
-    onFilterChange, dbSource, onRefresh, onUpdateRowQty, currentUser, currentBranch, onAddNewProduct, refreshTrigger
+    onFilterChange, dbSource, onRefresh, onUpdateRowQty, currentUser, currentBranch, onAddNewProduct, refreshTrigger,
+    roCountsRefreshTrigger = 0, onOrderCountsSync, crossBranchStatusMap = {}
 }) => {
     const { t } = useLanguage();
     const isPhonthong = isPhonthongStyleBranch(currentBranch) || isPhonthongStyleBranch(locationSheetName);
@@ -77,9 +78,11 @@ const StoreResultTable = ({
     const [editingPhysicalBarcode, setEditingPhysicalBarcode] = useState(null);
     const [physicalCounts, setPhysicalCounts] = useState({}); // { [barcode]: number }
 
-    // 🆕 State for Order Qty (ຈຳນວນສັ່ງ Double-click)
+    // 🆕 State for Order Qty (ຈຳນວນສັ່ງ Double-click) & Manual RO Clear Modal
     const [editingOrderBarcode, setEditingOrderBarcode] = useState(null);
     const [orderCounts, setOrderCounts] = useState({}); // { [barcode]: number }
+    const [showResetRoModal, setShowResetRoModal] = useState(false);
+    const [isResettingRo, setIsResettingRo] = useState(false);
 
     // ── 🆕 Load persistent store_ro_counts from Supabase for Phonthong ──
     const targetBranch = currentBranch || locationSheetName || 'ໂພນຕ້ອງ';
@@ -99,7 +102,7 @@ const StoreResultTable = ({
                     return;
                 }
 
-                if (data && data.length > 0) {
+                if (data) {
                     const physMap = {};
                     const orderMap = {};
                     data.forEach(item => {
@@ -122,31 +125,55 @@ const StoreResultTable = ({
         };
 
         loadRoCounts();
-    }, [isPhonthong, targetBranch, refreshTrigger]);
+    }, [isPhonthong, targetBranch, refreshTrigger, roCountsRefreshTrigger]);
 
-    // ── 🆕 Upsert Physical Count into Supabase (null if blank/empty) ──
-    const handleSavePhysicalCount = async (barcode, valStr) => {
+    useEffect(() => {
+        if (typeof onOrderCountsSync === 'function') {
+            onOrderCountsSync(orderCounts);
+        }
+    }, [orderCounts, onOrderCountsSync]);
+
+    const roPopulatedStats = useMemo(() => {
+        const physicalKeys = Object.keys(physicalCounts).filter(
+            (bc) => physicalCounts[bc] !== undefined && physicalCounts[bc] !== null && physicalCounts[bc] !== ''
+        );
+        const orderKeys = Object.keys(orderCounts).filter(
+            (bc) => orderCounts[bc] !== undefined && orderCounts[bc] !== null && orderCounts[bc] !== ''
+        );
+        const unique = new Set([...physicalKeys, ...orderKeys]);
+        return {
+            physicalCountTotal: physicalKeys.length,
+            orderCountTotal: orderKeys.length,
+            totalUnique: unique.size,
+        };
+    }, [physicalCounts, orderCounts]);
+
+    const resolveRoActor = () => (
+        employeeName ||
+        (typeof currentUser === 'string' ? currentUser : currentUser?.name) ||
+        `${targetBranch} Staff`
+    );
+
+    const saveRoCountField = async ({ field, setState, barcode, valStr, errorMsg }) => {
         const trimmed = valStr !== undefined && valStr !== null ? String(valStr).trim() : '';
-        const countVal = trimmed === '' ? null : Number(trimmed);
+        const numVal = trimmed === '' ? null : Number(trimmed);
 
-        // Update local state immediately
-        setPhysicalCounts(prev => {
+        setState(prev => {
             const next = { ...prev };
-            if (countVal === null) {
+            if (numVal === null) {
                 delete next[barcode];
             } else {
-                next[barcode] = countVal;
+                next[barcode] = numVal;
             }
             return next;
         });
 
-        // Persist to Supabase
         try {
             const payload = {
                 branch_id: targetBranch,
                 barcode_no: barcode,
-                physical_count: countVal,
-                updated_by: employeeName || currentUser || `${targetBranch} Staff`,
+                [field]: numVal,
+                updated_by: resolveRoActor(),
                 last_updated: new Date().toISOString()
             };
 
@@ -155,50 +182,73 @@ const StoreResultTable = ({
                 .upsert(payload, { onConflict: 'branch_id, barcode_no' });
 
             if (error) {
-                console.error('Failed to upsert physical_count:', error);
-                showError('ບັນທຶກຄ່ານັບຕົວຈິງບໍ່ສຳເລັດ');
+                console.error(`Failed to upsert ${field}:`, error);
+                showError(errorMsg);
             }
         } catch (err) {
-            console.error('Upsert physical_count error:', err);
+            console.error(`Upsert ${field} error:`, err);
         }
     };
 
-    // ── 🆕 Upsert Order Qty into Supabase (null if blank/empty) ──
-    const handleSaveOrderCount = async (barcode, valStr) => {
-        const trimmed = valStr !== undefined && valStr !== null ? String(valStr).trim() : '';
-        const orderVal = trimmed === '' ? null : Number(trimmed);
-
-        // Update local state immediately
-        setOrderCounts(prev => {
-            const next = { ...prev };
-            if (orderVal === null) {
-                delete next[barcode];
-            } else {
-                next[barcode] = orderVal;
-            }
-            return next;
+    // ── 🆕 Upsert Physical Count into Supabase (null if blank/empty) ──
+    const handleSavePhysicalCount = (barcode, valStr) =>
+        saveRoCountField({
+            field: 'physical_count',
+            setState: setPhysicalCounts,
+            barcode,
+            valStr,
+            errorMsg: 'ບັນທຶກຄ່ານັບຕົວຈິງບໍ່ສຳເລັດ',
         });
 
-        // Persist to Supabase
+    // ── 🆕 Upsert Order Qty into Supabase (null if blank/empty) ──
+    const handleSaveOrderCount = (barcode, valStr) =>
+        saveRoCountField({
+            field: 'order_qty',
+            setState: setOrderCounts,
+            barcode,
+            valStr,
+            errorMsg: 'ບັນທຶກຈຳນວນສັ່ງບໍ່ສຳເລັດ',
+        });
+
+    const handleResetRoCounts = async (mode) => {
+        if (!targetBranch) return;
+        setIsResettingRo(true);
         try {
-            const payload = {
-                branch_id: targetBranch,
-                barcode_no: barcode,
-                order_qty: orderVal,
-                updated_by: employeeName || currentUser || `${targetBranch} Staff`,
-                last_updated: new Date().toISOString()
+            const now = new Date().toISOString();
+            const updateMap = {
+                order: { order_qty: null },
+                physical: { physical_count: null },
+                both: { physical_count: null, order_qty: null },
             };
+            const fields = updateMap[mode] || updateMap.both;
 
-            const { error } = await supabase
+            let q = supabase
                 .from('store_ro_counts')
-                .upsert(payload, { onConflict: 'branch_id, barcode_no' });
+                .update({ ...fields, updated_by: resolveRoActor(), last_updated: now })
+                .eq('branch_id', targetBranch);
 
-            if (error) {
-                console.error('Failed to upsert order_qty:', error);
-                showError('ບັນທຶກຈຳນວນສັ່ງບໍ່ສຳເລັດ');
-            }
+            if (mode === 'order') q = q.not('order_qty', 'is', null);
+            else if (mode === 'physical') q = q.not('physical_count', 'is', null);
+            else q = q.or('physical_count.not.is.null,order_qty.not.is.null');
+
+            const { error } = await q;
+            if (error) throw error;
+
+            if (mode === 'order' || mode === 'both') setOrderCounts({});
+            if (mode === 'physical' || mode === 'both') setPhysicalCounts({});
+
+            const labelMap = {
+                order: 'ຈຳນວນສັ່ງ',
+                physical: 'ຄ່ານັບຕົວຈິງ ແລະ ສ່ວນຕ່າງ',
+                both: 'ຄ່ານັບຕົວຈິງ, ສ່ວນຕ່າງ ແລະ ຈຳນວນສັ່ງທັງໝົດ',
+            };
+            success(`✅ ລ້າງ${labelMap[mode] || labelMap.both} ສຳເລັດ!`);
+            setShowResetRoModal(false);
         } catch (err) {
-            console.error('Upsert order_qty error:', err);
+            console.error('Reset RO counts error:', err);
+            showError('ລ້າງຄ່າ RO ບໍ່ສຳເລັດ: ' + err.message);
+        } finally {
+            setIsResettingRo(false);
         }
     };
 
@@ -2117,6 +2167,26 @@ const StoreResultTable = ({
                             <History size={18} strokeWidth={2.5} />
                             <span className="hidden sm:inline">Movement Log</span>
                         </button>
+                        {isPhonthong && (
+                            <button
+                                onClick={() => setShowResetRoModal(true)}
+                                disabled={roPopulatedStats.totalUnique === 0}
+                                className={`bg-white dark:bg-slate-800 border-2 py-3 sm:py-4 px-4 sm:px-6 rounded-2xl sm:rounded-[2rem] text-[10px] sm:text-xs font-black shadow-sm transition-all flex items-center justify-center gap-2 uppercase tracking-widest ${
+                                    roPopulatedStats.totalUnique > 0
+                                        ? 'border-rose-200 dark:border-rose-800/70 hover:border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:-translate-y-1 active:translate-y-0 cursor-pointer'
+                                        : 'border-slate-200 dark:border-slate-800 text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                                }`}
+                                title="ລ້າງຄ່ານັບຕົວຈິງ / ຈຳນວນສັ່ງ RO"
+                            >
+                                <Trash2 size={16} strokeWidth={2.5} />
+                                <span className="hidden sm:inline">ລ້າງຄ່າ RO</span>
+                                {roPopulatedStats.totalUnique > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[10px] font-black">
+                                        {roPopulatedStats.totalUnique}
+                                    </span>
+                                )}
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -2422,9 +2492,22 @@ const StoreResultTable = ({
                                                                 <>
                                                                     <td
                                                                         onDoubleClick={() => setEditingPhysicalBarcode(row.barcode)}
-                                                                        className="px-6 py-6 text-center bg-emerald-50/10 dark:bg-emerald-950/5 cursor-pointer hover:bg-emerald-100/30 dark:hover:bg-emerald-900/20 transition-colors group/phys"
+                                                                        className="relative px-6 py-6 text-center bg-emerald-50/10 dark:bg-emerald-950/5 cursor-pointer hover:bg-emerald-100/30 dark:hover:bg-emerald-900/20 transition-colors group/phys"
                                                                         title="Double click ເພື່ອກອກຄ່ານັບຕົວຈິງ"
                                                                     >
+                                                                        {hasCustomCount && !isEditing && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    handleSavePhysicalCount(row.barcode, '');
+                                                                                }}
+                                                                                className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 hover:bg-rose-500 hover:text-white opacity-0 group-hover/phys:opacity-100 transition-all flex items-center justify-center shadow-xs"
+                                                                                title="ລ້າງຄ່ານັບຕົວຈິງ"
+                                                                            >
+                                                                                <X size={11} strokeWidth={3} />
+                                                                            </button>
+                                                                        )}
                                                                         <div className="flex flex-col items-center">
                                                                             {isEditing ? (
                                                                                 <input
@@ -2502,9 +2585,22 @@ const StoreResultTable = ({
                                                             return (
                                                                 <td
                                                                     onDoubleClick={() => setEditingOrderBarcode(row.barcode)}
-                                                                    className="px-6 py-6 text-center bg-amber-50/10 dark:bg-amber-950/5 cursor-pointer hover:bg-amber-100/30 dark:hover:bg-amber-900/20 transition-colors group/order"
+                                                                    className="relative px-6 py-6 text-center bg-amber-50/10 dark:bg-amber-950/5 cursor-pointer hover:bg-amber-100/30 dark:hover:bg-amber-900/20 transition-colors group/order"
                                                                     title="Double click ເພື່ອກອກຈຳນວນສັ່ງ"
                                                                 >
+                                                                    {hasCustomOrder && !isEditingOrder && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                handleSaveOrderCount(row.barcode, '');
+                                                                            }}
+                                                                            className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 hover:bg-rose-500 hover:text-white opacity-0 group-hover/order:opacity-100 transition-all flex items-center justify-center shadow-xs"
+                                                                            title="ລ້າງຈຳນວນສັ່ງ"
+                                                                        >
+                                                                            <X size={11} strokeWidth={3} />
+                                                                        </button>
+                                                                    )}
                                                                     <div className="flex flex-col items-center">
                                                                         {isEditingOrder ? (
                                                                             <input
@@ -2627,9 +2723,27 @@ const StoreResultTable = ({
                                                                     </td>
 
                                                                     {/* 5. ສະຖານະ RO (Status) */}
-                                                                    <td className="px-6 py-6 text-center bg-emerald-50/10 dark:bg-emerald-950/5 min-w-[160px]">
+                                                                    <td className="px-6 py-6 text-center bg-emerald-50/10 dark:bg-emerald-950/5 min-w-[175px]">
                                                                         <div className="flex flex-col items-center justify-center gap-1.5">
                                                                             {statusBadge}
+                                                                            {(() => {
+                                                                                const xb = crossBranchStatusMap?.[row.barcode];
+                                                                                if (xb?.hasPending) {
+                                                                                    return (
+                                                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                                                                                            ⏳ ຂໍ SVL ແລ້ວ ({xb.pendingQty})
+                                                                                        </span>
+                                                                                    );
+                                                                                }
+                                                                                if (xb?.hasAcceptedUnconfirmed) {
+                                                                                    return (
+                                                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
+                                                                                            🚚 SVL ອະນຸມັດ ({xb.acceptedUnconfirmedQty})
+                                                                                        </span>
+                                                                                    );
+                                                                                }
+                                                                                return null;
+                                                                            })()}
                                                                         </div>
                                                                     </td>
                                                                 </>
@@ -3177,6 +3291,92 @@ const StoreResultTable = ({
                         />
                         <div className="px-4 py-2 rounded-xl bg-slate-900/90 border border-white/10 text-white text-xs font-mono text-center shadow-lg">
                             {quickPriceProduct.barcode} — {quickPriceProduct.product_name}
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* 🧹 Manual Reset RO Counts & Orders Modal (Phonthong) */}
+            {showResetRoModal && isPhonthong && createPortal(
+                <div
+                    className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-slate-900/75 backdrop-blur-md animate-fade-in"
+                    onClick={() => { if (!isResettingRo) setShowResetRoModal(false); }}
+                >
+                    <div
+                        className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="px-6 py-5 bg-gradient-to-r from-rose-600 to-amber-600 text-white flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                                <div className="p-2.5 rounded-2xl bg-white/15">
+                                    <Trash2 size={20} />
+                                </div>
+                                <div>
+                                    <h3 className="text-base font-black">ລ້າງຄ່ານັບ ແລະ ຈຳນວນສັ່ງ RO</h3>
+                                    <p className="text-[11px] text-rose-100 font-bold">ສາຂາ {targetBranch}</p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => { if (!isResettingRo) setShowResetRoModal(false); }}
+                                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 transition-colors"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="p-6 space-y-4">
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-center">
+                                    <div className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 uppercase">ຄ່ານັບຕົວຈິງ (ນັບຈິງ)</div>
+                                    <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5">{roPopulatedStats.physicalCountTotal}</div>
+                                    <div className="text-[10px] text-slate-500 font-bold">ລາຍການ</div>
+                                </div>
+                                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-center">
+                                    <div className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase">ຈຳນວນສັ່ງ (Order Qty)</div>
+                                    <div className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-0.5">{roPopulatedStats.orderCountTotal}</div>
+                                    <div className="text-[10px] text-slate-500 font-bold">ລາຍການ</div>
+                                </div>
+                            </div>
+
+                            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+                                ເລືອກຮູບແບບການລ້າງຄ່າເພື່ອເລີ່ມຮອບສັ່ງໃໝ່ (ບໍ່ກະທົບສະຕັອກໜ້າຮ້ານ ແລະ ສາງ ສີວິໄລ):
+                            </p>
+
+                            <div className="space-y-2.5">
+                                <button
+                                    type="button"
+                                    disabled={isResettingRo || roPopulatedStats.orderCountTotal === 0}
+                                    onClick={() => handleResetRoCounts('order')}
+                                    className="w-full py-3 px-4 rounded-2xl border-2 border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 font-black text-xs flex items-center justify-between disabled:opacity-40 transition-all"
+                                >
+                                    <span>ລ້າງສະເພາະ ຈຳນວນສັ່ງ (Order Qty)</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-200/70 dark:bg-amber-900 text-[10px]">{roPopulatedStats.orderCountTotal} SKU</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    disabled={isResettingRo || roPopulatedStats.physicalCountTotal === 0}
+                                    onClick={() => handleResetRoCounts('physical')}
+                                    className="w-full py-3 px-4 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 font-black text-xs flex items-center justify-between disabled:opacity-40 transition-all"
+                                >
+                                    <span>ລ້າງສະເພາະ ຄ່ານັບຕົວຈິງ + ສ່ວນຕ່າງ</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-200/70 dark:bg-emerald-900 text-[10px]">{roPopulatedStats.physicalCountTotal} SKU</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    disabled={isResettingRo || roPopulatedStats.totalUnique === 0}
+                                    onClick={() => handleResetRoCounts('both')}
+                                    className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-black text-xs flex items-center justify-between shadow-lg shadow-rose-500/25 disabled:opacity-40 transition-all"
+                                >
+                                    <span className="flex items-center gap-2">
+                                        {isResettingRo ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+                                        ລ້າງທັງໝົດ (ນັບຕົວຈິງ + ສ່ວນຕ່າງ + ຈຳນວນສັ່ງ)
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px]">{roPopulatedStats.totalUnique} SKU</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>,
