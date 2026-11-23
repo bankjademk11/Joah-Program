@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Filter, Calendar, Building2, ArrowRight, Package, UploadCloud, Trash2, RefreshCw, MoreHorizontal, CheckCircle2, RotateCcw } from 'lucide-react';
+import { Search, Filter, Calendar, Building2, ArrowRight, Package, UploadCloud, Trash2, RefreshCw, MoreHorizontal, CheckCircle2, RotateCcw, BadgeCheck, XCircle } from 'lucide-react';
 import StatusBadge from './StatusBadge';
+import { parseOrderStatus } from '../utils/receiveStatus';
 
 export default function ROList({
   roListWithStats,
@@ -18,6 +19,7 @@ export default function ROList({
   onOpenImport,
   onDeleteRO,
   onToggleROStatus,
+  onToggleOdooValidated,
   onRefreshOrders,
   isRefreshing
 }) {
@@ -92,6 +94,8 @@ export default function ROList({
               <option value="SHORT">❌ Short</option>
               <option value="OVER">⚠️ Over</option>
               <option value="DIFFERENCE">⚠️ Difference</option>
+              <option value="ODOO_VALIDATED">🟣 Odoo Validated</option>
+              <option value="NOT_ODOO_VALIDATED">⬜ Not Odoo Validated</option>
             </select>
           </div>
         </div>
@@ -208,8 +212,19 @@ export default function ROList({
                   </td>
                   <td className="py-3.5 px-4 text-center">
                     <div className="inline-flex items-center justify-center gap-1.5 relative">
-                      <StatusBadge status={ro.stats.status} label={ro.stats.label} size="sm" />
-                      {onToggleROStatus && (
+                      <div className="flex flex-col items-center gap-1">
+                        <StatusBadge status={ro.stats.status} label={ro.stats.label} size="sm" />
+                        {ro.stats.isOdooValidated && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-50 text-violet-700 border border-violet-200 shadow-2xs"
+                            title="Marked as Validated in Odoo"
+                          >
+                            <BadgeCheck size={11} className="text-violet-600 shrink-0" />
+                            <span>Odoo Validated</span>
+                          </span>
+                        )}
+                      </div>
+                      {(onToggleROStatus || onToggleOdooValidated) && (
                         <div className="relative">
                           <button
                             type="button"
@@ -218,7 +233,7 @@ export default function ROList({
                               setOpenMenuId(openMenuId === ro.id ? null : ro.id);
                             }}
                             className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition cursor-pointer"
-                            title="Change Status (ປ່ຽນສະຖານະ)"
+                            title="Change Status / Mark Odoo Validated"
                           >
                             <MoreHorizontal size={15} />
                           </button>
@@ -226,35 +241,70 @@ export default function ROList({
                           {openMenuId === ro.id && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 text-left animate-in fade-in zoom-in-95 duration-150"
+                              className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 text-left animate-in fade-in zoom-in-95 duration-150"
                             >
-                              <div className="px-3 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider border-b border-slate-50 mb-1">
-                                Manual Submit Status
-                              </div>
-                              {ro.status !== 'COUNT_COMPLETED' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onToggleROStatus(ro.id, 'COUNT_COMPLETED');
-                                  }}
-                                  className="w-full px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 transition cursor-pointer"
-                                >
-                                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
-                                  <span>Submit COUNT_COMPLETED</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onToggleROStatus(ro.id, 'CHECKING');
-                                  }}
-                                  className="w-full px-3 py-2 text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 transition cursor-pointer"
-                                >
-                                  <RotateCcw size={14} className="text-amber-600 shrink-0" />
-                                  <span>Revert to CHECKING</span>
-                                </button>
+                              {onToggleOdooValidated && (
+                                <>
+                                  <div className="px-3 py-1 text-[10px] font-black text-violet-500 uppercase tracking-wider border-b border-slate-50 mb-1">
+                                    Odoo Validation Mark
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onToggleOdooValidated(ro.id);
+                                    }}
+                                    className={`w-full px-3 py-2 text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                                      ro.stats.isOdooValidated
+                                        ? 'text-slate-600 hover:bg-slate-50'
+                                        : 'text-violet-700 hover:bg-violet-50'
+                                    }`}
+                                  >
+                                    {ro.stats.isOdooValidated ? (
+                                      <>
+                                        <XCircle size={14} className="text-slate-500 shrink-0" />
+                                        <span>Unmark Odoo Validated</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <BadgeCheck size={14} className="text-violet-600 shrink-0" />
+                                        <span>Mark Odoo Validated</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </>
+                              )}
+                              {onToggleROStatus && (
+                                <>
+                                  <div className="px-3 py-1 text-[10px] font-black text-slate-400 uppercase tracking-wider border-t border-b border-slate-50 my-1">
+                                    Manual Submit Status
+                                  </div>
+                                  {parseOrderStatus(ro.status).baseStatus !== 'COUNT_COMPLETED' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onToggleROStatus(ro.id, 'COUNT_COMPLETED');
+                                      }}
+                                      className="w-full px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 transition cursor-pointer"
+                                    >
+                                      <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                                      <span>Submit COUNT_COMPLETED</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onToggleROStatus(ro.id, 'CHECKING');
+                                      }}
+                                      className="w-full px-3 py-2 text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 transition cursor-pointer"
+                                    >
+                                      <RotateCcw size={14} className="text-amber-600 shrink-0" />
+                                      <span>Revert to CHECKING</span>
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           )}
@@ -318,21 +368,84 @@ export default function ROList({
                     {ro.soNumber}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <StatusBadge status={ro.stats.status} label={ro.stats.label} size="sm" />
-                  {onToggleROStatus && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const next = ro.status === 'COUNT_COMPLETED' ? 'CHECKING' : 'COUNT_COMPLETED';
-                        onToggleROStatus(ro.id, next);
-                      }}
-                      className="p-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 transition"
-                      title="Toggle COUNT_COMPLETED"
-                    >
-                      <MoreHorizontal size={13} />
-                    </button>
+                <div className="flex items-center gap-1.5 shrink-0 relative">
+                  <div className="flex flex-col items-end gap-1">
+                    <StatusBadge status={ro.stats.status} label={ro.stats.label} size="sm" />
+                    {ro.stats.isOdooValidated && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-50 text-violet-700 border border-violet-200">
+                        <BadgeCheck size={10} className="text-violet-600 shrink-0" />
+                        <span>Odoo Validated</span>
+                      </span>
+                    )}
+                  </div>
+                  {(onToggleROStatus || onToggleOdooValidated) && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId(openMenuId === `m_${ro.id}` ? null : `m_${ro.id}`);
+                        }}
+                        className="p-1.5 rounded-xl bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 transition"
+                        title="Status / Odoo Validated"
+                      >
+                        <MoreHorizontal size={13} />
+                      </button>
+                      {openMenuId === `m_${ro.id}` && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 text-left"
+                        >
+                          {onToggleOdooValidated && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                onToggleOdooValidated(ro.id);
+                              }}
+                              className={`w-full px-3 py-2 text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                                ro.stats.isOdooValidated ? 'text-slate-600 hover:bg-slate-50' : 'text-violet-700 hover:bg-violet-50'
+                              }`}
+                            >
+                              {ro.stats.isOdooValidated ? (
+                                <>
+                                  <XCircle size={14} className="text-slate-500 shrink-0" />
+                                  <span>Unmark Odoo Validated</span>
+                                </>
+                              ) : (
+                                <>
+                                  <BadgeCheck size={14} className="text-violet-600 shrink-0" />
+                                  <span>Mark Odoo Validated</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onToggleROStatus && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                const next = parseOrderStatus(ro.status).baseStatus === 'COUNT_COMPLETED' ? 'CHECKING' : 'COUNT_COMPLETED';
+                                onToggleROStatus(ro.id, next);
+                              }}
+                              className="w-full px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 transition cursor-pointer border-t border-slate-50"
+                            >
+                              {parseOrderStatus(ro.status).baseStatus === 'COUNT_COMPLETED' ? (
+                                <>
+                                  <RotateCcw size={14} className="text-amber-600 shrink-0" />
+                                  <span className="text-amber-700">Revert to CHECKING</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                                  <span>Submit COUNT_COMPLETED</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {onDeleteRO && (
                     <button

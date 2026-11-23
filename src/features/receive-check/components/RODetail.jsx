@@ -79,7 +79,7 @@ export default function RODetail({
 
   if (!ro) return null;
 
-  const isForceCompleted = ro.status === 'COUNT_COMPLETED';
+  const isForceCompleted = String(ro.status || '').split('|').includes('COUNT_COMPLETED');
 
   // Build items with real received count from stock_count_lak8 (or manual override)
   const itemsWithState = ro.items.map(item => {

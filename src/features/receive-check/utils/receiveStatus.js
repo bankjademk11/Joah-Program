@@ -54,11 +54,36 @@ export function getReceiveItemStatus(roQty, received) {
   }
 }
 
+const ODOO_VALIDATED_TAG = 'OV';
+
+/**
+ * Parse composite status stored in receive_orders.status (e.g. "COUNT_COMPLETED|OV", <= 18 chars to fit VARCHAR(20))
+ * Keeps COUNT_COMPLETED / CHECKING / WAITING completely intact while tracking Odoo validation mark.
+ */
+export function parseOrderStatus(rawStatus) {
+  const parts = String(rawStatus || '')
+    .split('|')
+    .map(p => p.trim())
+    .filter(Boolean);
+  const isOdooValidated = parts.includes(ODOO_VALIDATED_TAG) || parts.includes('ODOO_VALIDATED');
+  const baseStatus = parts.find(p => p !== ODOO_VALIDATED_TAG && p !== 'ODOO_VALIDATED') || 'WAITING';
+  return { baseStatus, isOdooValidated };
+}
+
+/**
+ * Compose receive_orders.status from baseStatus + isOdooValidated without DB migration.
+ */
+export function composeOrderStatus(baseStatus, isOdooValidated) {
+  const cleanBase = parseOrderStatus(baseStatus).baseStatus || 'WAITING';
+  return isOdooValidated ? `${cleanBase}|${ODOO_VALIDATED_TAG}` : cleanBase;
+}
+
 /**
  * Calculate overall status of the RO
  */
 export function getROOverallStatus(items = [], orderStatus = null) {
-  const isForceCompleted = orderStatus === 'COUNT_COMPLETED';
+  const { baseStatus, isOdooValidated } = parseOrderStatus(orderStatus);
+  const isForceCompleted = baseStatus === 'COUNT_COMPLETED';
 
   if (!items || items.length === 0) {
     return {
@@ -67,6 +92,7 @@ export function getROOverallStatus(items = [], orderStatus = null) {
       badgeClass: isForceCompleted
         ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
         : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+      isOdooValidated,
       totalRoQty: 0,
       totalReceived: 0,
       okCount: 0,
@@ -150,6 +176,7 @@ export function getROOverallStatus(items = [], orderStatus = null) {
     status,
     label,
     badgeClass,
+    isOdooValidated,
     totalRoQty,
     totalReceived,
     okCount,

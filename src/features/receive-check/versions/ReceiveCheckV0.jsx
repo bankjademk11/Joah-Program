@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { ArrowLeft, Shield, Layers, UploadCloud, RefreshCw, Loader2, Trash2 } from 'lucide-react';
-import { getROOverallStatus } from '../utils/receiveStatus';
+import { getROOverallStatus, parseOrderStatus, composeOrderStatus } from '../utils/receiveStatus';
 import ReceivingSummary from '../components/ReceivingSummary';
 import ROList from '../components/ROList';
 import RODetail from '../components/RODetail';
@@ -158,9 +158,13 @@ export default function ReceiveCheckV0({ onBack }) {
     }
   };
 
-  // Handle updating RO status manually (e.g. COUNT_COMPLETED / CHECKING)
-  const handleToggleROStatus = async (roId, nextStatus) => {
+  // Handle updating RO status manually (e.g. COUNT_COMPLETED / CHECKING) while preserving Odoo Validated mark
+  const handleToggleROStatus = async (roId, nextBaseStatus) => {
     try {
+      const targetRo = roList.find(r => r.id === roId);
+      const { isOdooValidated } = parseOrderStatus(targetRo?.status);
+      const nextStatus = composeOrderStatus(nextBaseStatus, isOdooValidated);
+
       setRoList(prev =>
         prev.map(ro => (ro.id === roId ? { ...ro, status: nextStatus } : ro))
       );
@@ -168,6 +172,23 @@ export default function ReceiveCheckV0({ onBack }) {
     } catch (err) {
       console.error('Failed to update RO status in Supabase:', err);
       alert('Failed to update status: ' + err.message);
+    }
+  };
+
+  // Handle toggling "Odoo Validated" mark independently without changing COUNT_COMPLETED / CHECKING / WAITING
+  const handleToggleOdooValidated = async (roId) => {
+    try {
+      const targetRo = roList.find(r => r.id === roId);
+      const { baseStatus, isOdooValidated } = parseOrderStatus(targetRo?.status);
+      const nextStatus = composeOrderStatus(baseStatus, !isOdooValidated);
+
+      setRoList(prev =>
+        prev.map(ro => (ro.id === roId ? { ...ro, status: nextStatus } : ro))
+      );
+      await updateReceiveOrderStatus(roId, nextStatus);
+    } catch (err) {
+      console.error('Failed to update Odoo Validated mark in Supabase:', err);
+      alert('Failed to update Odoo Validated mark: ' + err.message);
     }
   };
 
@@ -275,7 +296,13 @@ export default function ReceiveCheckV0({ onBack }) {
   const filteredROList = useMemo(() => {
     return roListWithStats.filter(ro => {
       if (statusFilter !== 'ALL') {
-        if (ro.stats.status !== statusFilter) return false;
+        if (statusFilter === 'ODOO_VALIDATED') {
+          if (!ro.stats.isOdooValidated) return false;
+        } else if (statusFilter === 'NOT_ODOO_VALIDATED') {
+          if (ro.stats.isOdooValidated) return false;
+        } else if (ro.stats.status !== statusFilter) {
+          return false;
+        }
       }
 
       if (storeFilter !== 'ALL') {
@@ -521,6 +548,7 @@ export default function ReceiveCheckV0({ onBack }) {
               onOpenImport={() => setIsImportModalOpen(true)}
               onDeleteRO={handleDeleteRO}
               onToggleROStatus={handleToggleROStatus}
+              onToggleOdooValidated={handleToggleOdooValidated}
               onRefreshOrders={() => loadOrdersFromDb(false)}
               isRefreshing={isRefreshing}
               onSelectRO={(ro) => {

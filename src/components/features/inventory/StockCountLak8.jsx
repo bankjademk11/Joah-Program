@@ -381,7 +381,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
           if (exactRo.length > 0) matched = exactRo;
         }
         if (matched.length > 0) {
-          const isCompleted = matched.some(order => order.status === 'COUNT_COMPLETED');
+          const isCompleted = matched.some(order => String(order.status || '').split('|').includes('COUNT_COMPLETED'));
           setSessionStatus(isCompleted ? 'completed' : 'in_progress');
           return;
         }
@@ -598,7 +598,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
                 const ref = updated.full_reference || updated.ro_number || updated.id;
                 if (ref !== selectedRoRef) return;
               }
-              setSessionStatus(updated.status === 'COUNT_COMPLETED' ? 'completed' : 'in_progress');
+              setSessionStatus(String(updated.status || '').split('|').includes('COUNT_COMPLETED') ? 'completed' : 'in_progress');
               setAvailableRos(prev =>
                 prev.map(r => (r.id === updated.id ? { ...r, status: updated.status } : r))
               );
@@ -652,20 +652,26 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
           }
 
           if (matched.length > 0) {
-            const matchedIds = matched.map(o => o.id);
-            const { error: updateErr } = await supabase
-              .from('receive_orders')
-              .update({
-                status: nextRoStatus,
-                updated_at: new Date().toISOString()
-              })
-              .in('id', matchedIds);
+            const updatedAt = new Date().toISOString();
+            const updatesMap = new Map();
+            const updatePromises = matched.map((o) => {
+              const parts = String(o.status || '').split('|');
+              const hasOdooMark = parts.includes('OV') || parts.includes('ODOO_VALIDATED');
+              const composedStatus = hasOdooMark ? `${nextRoStatus}|OV` : nextRoStatus;
+              updatesMap.set(o.id, composedStatus);
+              return supabase
+                .from('receive_orders')
+                .update({ status: composedStatus, updated_at: updatedAt })
+                .eq('id', o.id);
+            });
+            const results = await Promise.all(updatePromises);
+            const firstErr = results.find(r => r.error)?.error;
 
-            if (updateErr) {
-              console.warn('receive_orders status update notice:', updateErr.message);
+            if (firstErr) {
+              console.warn('receive_orders status update notice:', firstErr.message);
             } else {
               setAvailableRos(prev =>
-                prev.map(r => (matchedIds.includes(r.id) ? { ...r, status: nextRoStatus } : r))
+                prev.map(r => (updatesMap.has(r.id) ? { ...r, status: updatesMap.get(r.id) } : r))
               );
             }
           }
