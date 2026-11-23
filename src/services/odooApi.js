@@ -303,7 +303,7 @@ export async function fetchBranchSales(dateStart, dateEnd) {
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -313,7 +313,7 @@ export async function fetchBranchSales(dateStart, dateEnd) {
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
+          if (!retryJson.error && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
             return retryJson.result[0];
           }
         }
@@ -384,7 +384,7 @@ export async function fetchBranchOrders(branchId, dateStart, dateEnd, limit = 50
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -394,7 +394,7 @@ export async function fetchBranchOrders(branchId, dateStart, dateEnd, limit = 50
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
+          if (!retryJson.error && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
             return retryJson.result[0];
           }
         }
@@ -1076,7 +1076,7 @@ export async function fetchInventoryOverview(allowedCompanyIds = null) {
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -1086,7 +1086,7 @@ export async function fetchInventoryOverview(allowedCompanyIds = null) {
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
+          if (!retryJson.error && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
             return retryJson.result[0];
           }
         }
@@ -1160,7 +1160,7 @@ export async function fetchPickingsByType(pickingTypeId, limit = 80) {
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -1170,7 +1170,7 @@ export async function fetchPickingsByType(pickingTypeId, limit = 80) {
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
+          if (!retryJson.error && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
             return retryJson.result[0];
           }
         }
@@ -1251,7 +1251,7 @@ export async function fetchPickingDetail(pickingId) {
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -1261,7 +1261,7 @@ export async function fetchPickingDetail(pickingId) {
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
+          if (!retryJson.error && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
             return retryJson.result[0];
           }
         }
@@ -1291,19 +1291,18 @@ export async function fetchPickingDetail(pickingId) {
  * Auto-ensures an active Odoo session exists.
  * If expired or missing, securely re-authenticates using environment credentials.
  */
-export async function ensureOdooSession() {
+export async function ensureOdooSession(force = false) {
   const now = Date.now();
-  if (cachedSession && (now - lastAuthTime < SESSION_TTL_MS)) {
+  if (!force && cachedSession && (now - lastAuthTime < SESSION_TTL_MS)) {
     return cachedSession;
   }
   const db = import.meta.env.VITE_ODOO_DB;
   const user = import.meta.env.VITE_ODOO_USER;
   const pass = import.meta.env.VITE_ODOO_PASSWORD;
-  if (!db || !user || !pass) {
-    return null;
-  }
+  // On Cloudflare Pages production, VITE_ODOO_* are injected at the Edge in functions/api/[[path]].js,
+  // so we must still call authenticate() even when client-side env vars are undefined.
   try {
-    return await authenticate(db, user, pass);
+    return await authenticate(db, user, pass, force);
   } catch (err) {
     console.warn('[Odoo] ensureOdooSession auto-auth failed:', err);
     return null;
@@ -1353,10 +1352,7 @@ export async function fetchProductUltimate(searchTerm) {
     'active',
     'currency_id',
     'write_date',
-    'product_variant_id',
-    'image_1920',
-    'image_512',
-    'image_128'
+    'product_variant_id'
   ];
 
   const payload = {
@@ -1391,7 +1387,7 @@ export async function fetchProductUltimate(searchTerm) {
       cachedSession = null;
       lastAuthTime = 0;
       // 🛡️ Auto re-authenticate once and retry
-      const renewed = await ensureOdooSession();
+      const renewed = await ensureOdooSession(true);
       if (renewed) {
         const retryRes = await odooFetch(BASE + '/web/dataset/call_kw', {
           method: 'POST',
@@ -1401,8 +1397,11 @@ export async function fetchProductUltimate(searchTerm) {
         });
         if (retryRes.ok) {
           const retryJson = await retryRes.json();
-          if (retryJson.result && Array.isArray(retryJson.result) && retryJson.result.length > 0) {
-            return retryJson.result[0];
+          if (!retryJson.error && Array.isArray(retryJson.result)) {
+            if (retryJson.result.length > 0) {
+              return retryJson.result[0];
+            }
+            return await fetchProductProductUltimate(term);
           }
         }
       }

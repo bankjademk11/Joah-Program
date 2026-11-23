@@ -41,10 +41,14 @@ export async function onRequest(context) {
     }
 
     // 2. ส่งรีเควสต์ไปหา Odoo โดยส่ง Cookie เก่าไปด้วย (ถ้ามี) พร้อม Auto-Retry ป้องกัน HTTP 522 Timeout
-    const odooHeaders = new Headers({
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-    });
+    const odooHeaders = new Headers();
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      odooHeaders.set('Content-Type', 'application/json');
+      odooHeaders.set('Accept', 'application/json');
+    } else {
+      const accept = request.headers.get('Accept');
+      if (accept) odooHeaders.set('Accept', accept);
+    }
     
     // สำคัญมาก: ส่ง Cookie ของผู้ใช้ไปให้ Odoo ด้วย
     const cookie = request.headers.get('Cookie');
@@ -77,11 +81,10 @@ export async function onRequest(context) {
       }
     }
 
-    const responseText = await odooResponse.text();
-    
-    // 3. ก็อปปี้ Header ส่งกลับหาเว็บเรา โดยเฉพาะ Set-Cookie
+    // 3. ก็อปปี้ Header ส่งกลับหาเว็บเรา โดยเฉพาะ Set-Cookie และ Content-Type จริง (รองรับทั้ง JSON และ Binary เช่น /web/image)
+    const upstreamContentType = odooResponse.headers.get('content-type') || 'application/json';
     const responseHeaders = new Headers();
-    responseHeaders.set('Content-Type', 'application/json');
+    responseHeaders.set('Content-Type', upstreamContentType);
     responseHeaders.set('Access-Control-Allow-Origin', request.headers.get('Origin') || '*');
     responseHeaders.set('Access-Control-Allow-Credentials', 'true');
 
@@ -97,7 +100,10 @@ export async function onRequest(context) {
       responseHeaders.set('Set-Cookie', modifiedCookie);
     }
 
-    return new Response(responseText, {
+    const isBinary = !upstreamContentType.includes('json') && !upstreamContentType.includes('text');
+    const responseBody = isBinary ? await odooResponse.arrayBuffer() : await odooResponse.text();
+
+    return new Response(responseBody, {
       status: odooResponse.status,
       headers: responseHeaders,
     });

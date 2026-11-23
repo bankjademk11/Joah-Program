@@ -10,7 +10,7 @@ import priceBackground from '../../assets/Priceweb-background.webp';
 import BarcodeScannerModal from '../ui/BarcodeScannerModal';
 import sfxOK from '../../assets/RequestOK.mp3';
 import sfxError from '../../assets/RequestEror.mp3';
-import { fetchProductUltimate } from '../../services/odooApi';
+import { fetchProductUltimate, ensureOdooSession } from '../../services/odooApi';
 import { supabase } from '../../utils/supabaseClient';
 import { getProductImageUrl as buildImgUrl, handleImageError } from '../../utils/productImageUtils';
 
@@ -28,6 +28,11 @@ const CheckPriceUltimate = ({ onBack, isOdooLoggedIn = false }) => {
     const timerRef = useRef(null);
     const scanBufferRef = useRef('');
     const scanTimeoutRef = useRef(null);
+
+    // Pre-warm Odoo session immediately when opening Price Checker Ultimate
+    useEffect(() => {
+        ensureOdooSession();
+    }, []);
 
     // Auto-focus manual input for hardware scanners
     useEffect(() => {
@@ -71,33 +76,50 @@ const CheckPriceUltimate = ({ onBack, isOdooLoggedIn = false }) => {
         setImageError(false);
 
         try {
-            let odooData = null;
+            // 1 & 2. Fetch live Odoo data AND Supabase price_checker IN PARALLEL for maximum speed
+            const [odooSettled, supaSettled] = await Promise.allSettled([
+                fetchProductUltimate(cleanCode),
+                supabase
+                    .from('price_checker')
+                    .select('barcode, product_name, price, image_url')
+                    .eq('barcode', cleanCode)
+                    .limit(1)
+                    .maybeSingle()
+            ]);
 
-            // 1. Try Fetching live Odoo rich data with graceful error handling
-            try {
-                odooData = await fetchProductUltimate(cleanCode);
-            } catch (err) {
-                console.warn('[CheckPriceUltimate] Odoo fetch warning:', err);
+            let odooData = null;
+            if (odooSettled.status === 'fulfilled') {
+                odooData = odooSettled.value;
+            } else {
+                console.warn('[CheckPriceUltimate] Odoo fetch warning:', odooSettled.reason);
             }
 
-            // 2. Query Supabase (price_checker or master_data) for Lao name & fallback price/info
             let supaData = null;
             let laoName = odooData?.product_name_la || '';
 
-            try {
-                const { data } = await supabase
-                    .from('price_checker')
-                    .select('barcode, product_name, price, image_url')
-                    .or('barcode.eq.' + cleanCode + ',barcode.eq.' + (odooData?.barcode || cleanCode))
-                    .limit(1)
-                    .maybeSingle();
+            if (supaSettled.status === 'fulfilled' && supaSettled.value?.data) {
+                supaData = supaSettled.value.data;
+                if (supaData.product_name) laoName = supaData.product_name;
+            } else if (supaSettled.status === 'rejected') {
+                console.warn('[CheckPriceUltimate] Supabase lookup warning:', supaSettled.reason);
+            }
 
-                if (data) {
-                    supaData = data;
-                    if (data.product_name) laoName = data.product_name;
+            // If Odoo returned a different barcode (e.g. user searched by default_code/SKU), look up Lao name in price_checker
+            if (!supaData && odooData?.barcode && odooData.barcode !== cleanCode) {
+                try {
+                    const { data } = await supabase
+                        .from('price_checker')
+                        .select('barcode, product_name, price, image_url')
+                        .eq('barcode', odooData.barcode)
+                        .limit(1)
+                        .maybeSingle();
+                    if (data) {
+                        supaData = data;
+                        if (data.product_name) laoName = data.product_name;
+                    }
+                } catch (supaErr) {
+                    console.warn('[CheckPriceUltimate] Supabase secondary lookup warning:', supaErr);
                 }
-            } catch (supaErr) {
-                console.warn('[CheckPriceUltimate] Supabase lookup warning:', supaErr);
             }
 
             // Fallback to master_data table if not in price_checker
@@ -434,8 +456,14 @@ const CheckPriceUltimate = ({ onBack, isOdooLoggedIn = false }) => {
                                                     src={imageUrl}
                                                     alt={productData.displayLaoName}
                                                     onError={(e) => {
-                                                        if (productData?.barcode) {
+                                                        const imgEl = e.currentTarget;
+                                                        const odooFallback = productData?.id ? `/api/web/image?model=product.template&id=${productData.id}&field=image_512` : null;
+                                                        if (productData?.barcode && !imgEl.dataset.cdnTried) {
+                                                            imgEl.dataset.cdnTried = '1';
                                                             handleImageError(e, productData.barcode);
+                                                        } else if (odooFallback && !imgEl.dataset.odooTried) {
+                                                            imgEl.dataset.odooTried = '1';
+                                                            imgEl.src = odooFallback;
                                                         } else {
                                                             setImageError(true);
                                                         }
