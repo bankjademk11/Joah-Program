@@ -86,11 +86,16 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
         { id: 8, name: 'ວັງຊາຍ', short: 'VX' },
         { id: 273, name: 'ປະຕູໄຊ (ເມກ້າມໍ)', short: 'PTX' },
         { id: 5, name: 'ໂພນຕ້ອງ (Jmart)', short: 'JMT' },
+        { id: 4, name: 'ດົງໂດກ (Jmart)', short: 'JMDD' },
     ];
 
-    const [selectedBranchId, setSelectedBranchId] = useState(
-        branches.find(b => b.name === userBranch)?.id || 273
-    );
+    const resolveDefaultBranchId = () => {
+        if (userBranch === 'JmartDD') return 4;
+        if (userBranch === 'ໂພນຕ້ອງ') return 5;
+        return branches.find(b => b.name === userBranch)?.id || 273;
+    };
+
+    const [selectedBranchId, setSelectedBranchId] = useState(resolveDefaultBranchId);
 
     const currentBranchObj = branches.find(b => b.id === selectedBranchId);
     const selectedBranchName = currentBranchObj ? `${currentBranchObj.name} (${currentBranchObj.short})` : '';
@@ -1260,7 +1265,7 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
                             setActiveTab(tab);
                             setWeekOffset(0);
                             if ((tab === 'summary' || tab === 'history' || tab === 'audit') && selectedBranchId === 'ALL') {
-                                setSelectedBranchId(branches.find(b => b.name === userBranch)?.id || 273);
+                                setSelectedBranchId(resolveDefaultBranchId());
                             }
                         }}
                             className={`flex-1 py-2 sm:py-2.5 px-2 sm:px-3 text-[10px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${activeTab === tab ? 'bg-joah-orange text-white shadow-lg shadow-orange-500/40 scale-[1.02]' : 'text-slate-200 hover:bg-white/10 hover:text-white'}`}>
