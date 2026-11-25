@@ -1609,13 +1609,13 @@ const StoreResultTable = ({
                             cell.alignment = { vertical: 'middle', horizontal: 'center' };
                         });
 
-                        // กรองเฉพาะแถวที่สั่ง > 0 และสาง SVL พอ (svlWhQty >= orderVal -> "ອາໂອ done")
+                        // กรองเฉพาะแถวที่สั่ง > 0 และสาง SVL > 5 และพอ (svlWhQty > 5 && svlWhQty >= orderVal -> "ອາໂອ done")
                         const roFiltered = results.filter(res => {
                             const val = orderCounts[res.barcode];
                             if (val === undefined || val === null || val === '' || Number(val) <= 0) return false;
                             const orderVal = Number(val);
                             const svlWhQty = Number(res.sivilayWarehouseQty || 0);
-                            return svlWhQty >= orderVal;
+                            return svlWhQty > 5 && svlWhQty >= orderVal;
                         });
 
                         roFiltered.forEach((res, i) => {
@@ -1680,19 +1680,20 @@ const StoreResultTable = ({
                             cell.alignment = { vertical: 'middle', horizontal: 'center' };
                         });
 
-                        // กรองเฉพาะแถวที่สั่ง > 0 และสาง SVL ไม่พอ (svlWhQty < orderVal -> "ຕ້ອງການ ອາໂອ DC")
+                        // กรองเฉพาะแถวที่สั่ง > 0 และสาง SVL <= 5 หรือไม่พอสั่ง (svlWhQty <= 5 || svlWhQty < orderVal -> "ຕ້ອງການ ອາໂອ DC")
                         const roFiltered = results.filter(res => {
                             const val = orderCounts[res.barcode];
                             if (val === undefined || val === null || val === '' || Number(val) <= 0) return false;
                             const orderVal = Number(val);
                             const svlWhQty = Number(res.sivilayWarehouseQty || 0);
-                            return svlWhQty < orderVal;
+                            return svlWhQty <= 5 || svlWhQty < orderVal;
                         });
 
                         roFiltered.forEach((res, i) => {
                             const totalOrder = Number(orderCounts[res.barcode]);
                             const svlWhQty = Number(res.sivilayWarehouseQty || 0);
-                            const orderFromDc = totalOrder - svlWhQty; // ส่วนต่างที่ต้องสั่งจาก DC
+                            const usableSvlQty = svlWhQty > 5 ? svlWhQty : 0;
+                            const orderFromDc = Math.max(0, totalOrder - usableSvlQty); // ส่วนต่างที่ต้องสั่งจาก DC (ถ้า SVL <= 5 ให้เอาจาก DC ทั้งหมด)
 
                             const rowData = [
                                 i + 1,
@@ -2672,18 +2673,20 @@ const StoreResultTable = ({
                                                             const hasCustomOrder = orderCounts[row.barcode] !== undefined && orderCounts[row.barcode] !== null && orderCounts[row.barcode] !== '';
                                                             const orderQty = hasCustomOrder ? Number(orderCounts[row.barcode]) : null;
                                                             const svlWhQty = Number(row.sivilayWarehouseQty || 0);
+                                                            const isSvlBelowMin = svlWhQty <= 5;
+                                                            const usableSvlQty = isSvlBelowMin ? 0 : svlWhQty;
 
-                                                            // คำนวณยอดที่ต้องสั่งจาก DC: จํานงสั่ง - สต็อกสาง SVL
+                                                            // คำนวณยอดที่ต้องสั่งจาก DC: ถ้าสาง SVL <= 5 ห้ามเบิก SVL ให้ไปเอาจาก DC ทั้งหมด
                                                             let orderFromDc = 0;
                                                             if (orderQty !== null && orderQty > 0) {
-                                                                orderFromDc = Math.max(0, orderQty - svlWhQty);
+                                                                orderFromDc = Math.max(0, orderQty - usableSvlQty);
                                                             }
 
                                                             // คำนวณสถานะ RO: แสดงผลเฉพาะเมื่อผู้ใช้มีการสั่ง/คำนวณ (orderQty > 0)
                                                             let statusBadge = null;
                                                             if (orderQty !== null && orderQty > 0) {
-                                                                if (svlWhQty >= orderQty) {
-                                                                    // สต็อกสาง SVL มีพอ
+                                                                if (!isSvlBelowMin && svlWhQty >= orderQty) {
+                                                                    // สต็อกสาง SVL > 5 และมีพอ
                                                                     statusBadge = (
                                                                         <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-black rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shadow-sm animate-pulse">
                                                                             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -2691,12 +2694,19 @@ const StoreResultTable = ({
                                                                         </span>
                                                                     );
                                                                 } else {
-                                                                    // สต็อกสาง SVL ไม่พอ -> ต้องสั่ง DC
+                                                                    // สต็อกสาง SVL <= 5 หรือไม่พอ -> ต้องสั่ง DC แทน
                                                                     statusBadge = (
-                                                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-black rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700 shadow-sm">
-                                                                            <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                                                                            ຕ້ອງການ ອາໂອ DC
-                                                                        </span>
+                                                                        <div className="flex flex-col items-center gap-1">
+                                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-black rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700 shadow-sm">
+                                                                                <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                                                                                ຕ້ອງການ ອາໂອ DC
+                                                                            </span>
+                                                                            {isSvlBelowMin && svlWhQty > 0 && (
+                                                                                <span className="text-[10px] font-black text-violet-600 dark:text-violet-300">
+                                                                                    SVL ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
                                                                     );
                                                                 }
                                                             } else {

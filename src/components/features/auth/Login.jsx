@@ -194,7 +194,8 @@ const Login = ({ onLogin }) => {
                                         <option value="ເມກ້າມໍ">ເມກ້າມໍ</option>
                                         <option value="ໂພນສີນວນ">ໂພນສີນວນ</option>
                                         <option value="ໂພນຕ້ອງ">ໂພນຕ້ອງ</option>
-                                        <option value="JmartDD">JmartDD</option>
+                                        <option value="ດົງໂດກ">ດົງໂດກ</option>
+                                        <option value="ສົມຫວັງ">ສົມຫວັງ</option>
                                         <option value="ເທຣນນິ້ງ (Training)">🎓 ເທຣນນິ້ງ (Training)</option>
                                     </select>
                                     {/* Custom Dropdown Arrow */}

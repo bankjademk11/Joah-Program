@@ -87,10 +87,11 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
         { id: 273, name: 'ປະຕູໄຊ (ເມກ້າມໍ)', short: 'PTX' },
         { id: 5, name: 'ໂພນຕ້ອງ (Jmart)', short: 'JMT' },
         { id: 4, name: 'ດົງໂດກ (Jmart)', short: 'JMDD' },
+        { id: 688, name: 'ສົມຫວັງ', short: 'SV' },
     ];
 
     const resolveDefaultBranchId = () => {
-        if (userBranch === 'JmartDD') return 4;
+        if (userBranch === 'JmartDD' || userBranch === 'ດົງໂດກ') return 4;
         if (userBranch === 'ໂພນຕ້ອງ') return 5;
         return branches.find(b => b.name === userBranch)?.id || 273;
     };

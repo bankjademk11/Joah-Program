@@ -22,6 +22,8 @@ import {
 } from '../../../utils/crossBranchRequest';
 import { printA4RequisitionDocument } from '../../../utils/crossBranchPrint';
 
+const MIN_SVL_STOCK_TO_REQUEST = 6; // สาง SVL <= 5 ชิ้น ห้ามเบิก ให้ไปเอาที่ DC แทน (ต้อง > 5 คือตั้งแต่ 6 ขึ้นไป)
+
 const QUICK_MESSAGES = [
   'ຂໍເບີກຕາມໃບ RO ຈາກສາງ ສີວິໄລ',
   'ຂໍເບີກດ່ວນ ສິນຄ້າໜ້າຮ້ານຂາດ/ໃກ້ໝົດ',
@@ -74,6 +76,7 @@ const CrossBranchRequestModal = ({
       const orderQty = rawRo !== undefined && rawRo !== null && rawRo !== '' ? Number(rawRo) : 0;
 
       if (!byBarcode.has(bc)) {
+        const usableSvl = svlWhQty >= MIN_SVL_STOCK_TO_REQUEST ? svlWhQty : 0;
         byBarcode.set(bc, {
           barcode: bc,
           itemName: row.itemName || row.masterItemName || bc,
@@ -84,7 +87,7 @@ const CrossBranchRequestModal = ({
           sivilayStoreQty: svlStoreQty,
           sivilayWhLocations: Array.isArray(row.sivilayWhLocations) ? row.sivilayWhLocations : [],
           orderQty,
-          dcRemainder: orderQty > 0 ? Math.max(0, orderQty - svlWhQty) : 0,
+          dcRemainder: orderQty > 0 ? Math.max(0, orderQty - usableSvl) : 0,
         });
       } else {
         const existing = byBarcode.get(bc);
@@ -95,15 +98,18 @@ const CrossBranchRequestModal = ({
         if (svlWhQty > existing.sivilayWarehouseQty) {
           existing.sivilayWarehouseQty = svlWhQty;
           existing.sivilayWhLocations = Array.isArray(row.sivilayWhLocations) ? row.sivilayWhLocations : existing.sivilayWhLocations;
-          existing.dcRemainder = existing.orderQty > 0 ? Math.max(0, existing.orderQty - svlWhQty) : 0;
+          const usableSvl = svlWhQty >= MIN_SVL_STOCK_TO_REQUEST ? svlWhQty : 0;
+          existing.dcRemainder = existing.orderQty > 0 ? Math.max(0, existing.orderQty - usableSvl) : 0;
         }
       }
     }
 
     return Array.from(byBarcode.values()).sort((a, b) => {
-      // Prioritize items with RO order > 0 & SVL qty > 0 first
-      const aScore = (a.orderQty > 0 && a.sivilayWarehouseQty > 0 ? 4 : 0) + (a.sivilayWarehouseQty > 0 ? 2 : 0) + (a.phonthongTotalQty === 0 ? 1 : 0);
-      const bScore = (b.orderQty > 0 && b.sivilayWarehouseQty > 0 ? 4 : 0) + (b.sivilayWarehouseQty > 0 ? 2 : 0) + (b.phonthongTotalQty === 0 ? 1 : 0);
+      // Prioritize items with RO order > 0 & SVL qty >= MIN_SVL_STOCK_TO_REQUEST first
+      const aEligible = a.sivilayWarehouseQty >= MIN_SVL_STOCK_TO_REQUEST;
+      const bEligible = b.sivilayWarehouseQty >= MIN_SVL_STOCK_TO_REQUEST;
+      const aScore = (a.orderQty > 0 && aEligible ? 4 : 0) + (aEligible ? 2 : 0) + (a.phonthongTotalQty === 0 ? 1 : 0);
+      const bScore = (b.orderQty > 0 && bEligible ? 4 : 0) + (bEligible ? 2 : 0) + (b.phonthongTotalQty === 0 ? 1 : 0);
       if (bScore !== aScore) return bScore - aScore;
       return b.sivilayWarehouseQty - a.sivilayWarehouseQty;
     });
@@ -153,7 +159,7 @@ const CrossBranchRequestModal = ({
     let missingReadyAtSvl = 0;
 
     for (const item of catalogItems) {
-      if (item.sivilayWarehouseQty > 0) {
+      if (item.sivilayWarehouseQty >= MIN_SVL_STOCK_TO_REQUEST) {
         availableAtSvl++;
         if (item.orderQty > 0) {
           roReadyAtSvl++;
@@ -488,7 +494,7 @@ const CrossBranchRequestModal = ({
 
     if (prefillBarcode) {
       const targetItem = catalogItems.find((i) => i.barcode === String(prefillBarcode).trim());
-      if (targetItem && targetItem.sivilayWarehouseQty > 0) {
+      if (targetItem && targetItem.sivilayWarehouseQty >= MIN_SVL_STOCK_TO_REQUEST) {
         const defaultQty = targetItem.orderQty > 0
           ? Math.min(targetItem.orderQty, targetItem.sivilayWarehouseQty)
           : 1;
@@ -497,6 +503,11 @@ const CrossBranchRequestModal = ({
       } else {
         setSelectedMap({});
         setSearchTerm(String(prefillBarcode));
+        if (targetItem && targetItem.sivilayWarehouseQty < MIN_SVL_STOCK_TO_REQUEST) {
+          toast.warning(
+            `ສາງ ${targetBranch} ມີພຽງ ${targetItem.sivilayWarehouseQty} ຊິ້ນ (≤ 5) — ບໍ່ສາມາດເບີກໄດ້, ກະລຸນາໄປເອົາຢູ່ DC ແທນ`
+          );
+        }
       }
     } else {
       setSearchTerm('');
@@ -522,7 +533,7 @@ const CrossBranchRequestModal = ({
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return catalogItems.filter((item) => {
-      if (onlyAvailableInSvl && item.sivilayWarehouseQty <= 0) return false;
+      if (onlyAvailableInSvl && item.sivilayWarehouseQty < MIN_SVL_STOCK_TO_REQUEST) return false;
       if (onlyWithRoOrder && item.orderQty <= 0) return false;
       if (!q) return true;
       const racks = (item.sivilayWhLocations || []).map((l) => l.rack).join(' ').toLowerCase();
@@ -540,7 +551,7 @@ const CrossBranchRequestModal = ({
     let skippedPending = 0;
 
     for (const item of catalogItems) {
-      if (item.sivilayWarehouseQty <= 0) continue;
+      if (item.sivilayWarehouseQty < MIN_SVL_STOCK_TO_REQUEST) continue;
       const isAlreadyPending = Boolean(statusMap[item.barcode]?.hasPending);
 
       let matches = false;
@@ -582,8 +593,12 @@ const CrossBranchRequestModal = ({
   };
 
   const toggleItem = (item) => {
-    if (item.sivilayWarehouseQty <= 0) {
-      toast.warning(`ສາງ ${targetBranch} ບໍ່ມີສະຕັອກສິນຄ້ານີ້`);
+    if (item.sivilayWarehouseQty < MIN_SVL_STOCK_TO_REQUEST) {
+      toast.warning(
+        item.sivilayWarehouseQty <= 0
+          ? `ສາງ ${targetBranch} ບໍ່ມີສະຕັອກສິນຄ້ານີ້ — ກະລຸນາໄປເອົາຢູ່ DC ແທນ`
+          : `ສາງ ${targetBranch} ມີພຽງ ${item.sivilayWarehouseQty} ຊິ້ນ (≤ 5) — ບໍ່ສາມາດເບີກໄດ້, ກະລຸນາໄປເອົາຢູ່ DC ແທນ`
+      );
       return;
     }
     setSelectedMap((prev) => {
@@ -636,6 +651,14 @@ const CrossBranchRequestModal = ({
   const handleSubmit = async () => {
     if (selectedEntries.length === 0) {
       toast.warning('ກະລຸນາເລືອກສິນຄ້າຢ່າງໜ້ອຍ 1 ລາຍການ');
+      return;
+    }
+
+    const blockedItems = selectedEntries.filter((i) => i.sivilayWarehouseQty < MIN_SVL_STOCK_TO_REQUEST);
+    if (blockedItems.length > 0) {
+      toast.warning(
+        `ມີ ${blockedItems.length} ລາຍການທີ່ສາງ ${targetBranch} ມີ ≤ 5 ຊິ້ນ — ບໍ່ສາມາດເບີກໄດ້, ກະລຸນາໄປເອົາຢູ່ DC ແທນ`
+      );
       return;
     }
 
@@ -906,7 +929,7 @@ const CrossBranchRequestModal = ({
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
                     }`}
                   >
-                    ✓ ສະເພາະ SVL ມີຂອງ
+                    ✓ ສະເພາະ SVL &gt; 5
                   </button>
                   <button
                     onClick={() => setOnlyWithRoOrder((v) => !v)}
@@ -937,7 +960,7 @@ const CrossBranchRequestModal = ({
                     ? selectedMap[item.barcode]
                     : (item.orderQty > 0 ? Math.min(item.orderQty, item.sivilayWarehouseQty) : 1);
                   const bcStatus = statusMap[item.barcode];
-                  const canSelect = item.sivilayWarehouseQty > 0;
+                  const canSelect = item.sivilayWarehouseQty >= MIN_SVL_STOCK_TO_REQUEST;
 
                   return (
                     <div
@@ -1022,12 +1045,28 @@ const CrossBranchRequestModal = ({
                         className="flex items-center justify-between sm:justify-end gap-3 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="text-left sm:text-right px-3 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-900/30 border border-sky-200 dark:border-sky-800">
-                          <p className="text-[9px] font-black uppercase text-sky-500 leading-none">ສາງ {targetBranch}</p>
-                          <p className="text-lg font-black text-sky-700 dark:text-sky-300 leading-tight mt-0.5">
+                        <div className={`text-left sm:text-right px-3 py-1.5 rounded-xl border ${
+                          canSelect
+                            ? 'bg-sky-50 dark:bg-sky-900/30 border-sky-200 dark:border-sky-800'
+                            : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800'
+                        }`}>
+                          <p className={`text-[9px] font-black uppercase leading-none ${canSelect ? 'text-sky-500' : 'text-rose-500'}`}>
+                            ສາງ {targetBranch}
+                          </p>
+                          <p className={`text-lg font-black leading-tight mt-0.5 ${canSelect ? 'text-sky-700 dark:text-sky-300' : 'text-rose-600 dark:text-rose-400'}`}>
                             {item.sivilayWarehouseQty}
                           </p>
                         </div>
+
+                        {!canSelect && (
+                          <button
+                            type="button"
+                            onClick={() => toggleItem(item)}
+                            className="px-3 py-2 rounded-xl bg-violet-100 dark:bg-violet-950/60 border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 text-[11px] font-black whitespace-nowrap"
+                          >
+                            🏢 SVL ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
+                          </button>
+                        )}
 
                         {canSelect && (
                           <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-xl p-1">

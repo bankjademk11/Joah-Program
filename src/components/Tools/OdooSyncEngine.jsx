@@ -23,6 +23,8 @@ export default function OdooSyncEngine({ onBack, userBranch, isAdmin }) {
         { id: 8, name: 'ວັງຊາຍ', short: 'VX' },
         { id: 273, name: 'ເມກ້າມໍ', short: 'MGM' },
         { id: 5, name: 'ໂພນຕ້ອງ', short: 'JMT' },
+        { id: 4, name: 'ດົງໂດກ', short: 'JMDD' },
+        { id: 688, name: 'ສົມຫວັງ', short: 'SV' },
     ];
 
     const [selectedBranchId, setSelectedBranchId] = useState(

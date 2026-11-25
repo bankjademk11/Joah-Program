@@ -260,7 +260,7 @@ export async function fetchJoahProducts(offset = 0, limit = 20, search = '', onl
  */
 export async function fetchBranchSales(dateStart, dateEnd) {
   // Joah branch company IDs based on the provided session info
-  const branchIds = [247, 248, 249, 261, 273, 5, 4]; // 5 = Jmart Phonetong, 4 = Jmart Dongdok
+  const branchIds = [247, 248, 249, 261, 273, 688, 5, 4]; // 688 = Joah Somvang, 5 = Jmart Phonetong, 4 = Jmart Dongdok
 
   const domain = [
     ['company_id', 'in', branchIds],
@@ -457,7 +457,7 @@ export async function fetchOrderLines(lineIds) {
  * @returns {Promise<Object[]>}
  */
 // All Joah branch company IDs — passed in context so Odoo unlocks multi-company data
-const ALL_JOAH_COMPANY_IDS = [4, 5, 8, 173, 241, 247, 248, 249, 261, 273]; // 4 = Jmart Dongdok, 5 = Jmart Phonetong, 8 = Jmart Vangxaiy, 173 = Phonsinuan
+const ALL_JOAH_COMPANY_IDS = [4, 5, 8, 173, 241, 247, 248, 249, 261, 273, 688]; // 4 = Jmart Dongdok, 5 = Jmart Phonetong, 8 = Jmart Vangxaiy, 173 = Phonsinuan, 688 = Joah Somvang
 
 // ── POS register scope (Event booth vs. normal store) ────────
 // Event booth sales are rung on a separate POS register (pos.config) named "Joah EVENT"

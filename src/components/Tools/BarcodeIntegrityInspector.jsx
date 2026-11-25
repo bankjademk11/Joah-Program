@@ -17,7 +17,10 @@ import {
   ChevronDown,
   Info,
   Check,
-  ExternalLink
+  ExternalLink,
+  Trash2,
+  X,
+  Loader2
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
@@ -29,6 +32,8 @@ const BRANCH_OPTIONS = [
   { id: 'ຕະຫຼາດລາວ', label: 'ຕະຫຼາດລາວ (Talad Lao)' },
   { id: 'ເມກ້າມໍ', label: 'ເມກ້າມໍ (Mega Mall)' },
   { id: 'ໂພນຕ້ອງ', label: 'ໂພນຕ້ອງ (Phontong)' },
+  { id: 'ດົງໂດກ', label: 'ດົງໂດກ (Dongdok)' },
+  { id: 'ສົມຫວັງ', label: 'ສົມຫວັງ (Somvang)' },
 ];
 
 export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂພນສີນວນ' }) {
@@ -39,6 +44,18 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
   const [filterType, setFilterType] = useState('all_issues'); // 'all_issues' | 'not_13' | 'contains_non_digits' | 'empty' | 'valid'
   const [searchKeyword, setSearchKeyword] = useState('');
   const [copied, setCopied] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState(new Set());
+  const [deletingKey, setDeletingKey] = useState(null);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState(null); // { mode: 'single', item } | { mode: 'bulk', items }
+  const [statusToast, setStatusToast] = useState(null); // { type: 'success' | 'error', text: string }
+
+  const getRowKey = (item) => `${item.source}:${item.sourceId}`;
+
+  const showToast = (type, text) => {
+    setStatusToast({ type, text });
+    setTimeout(() => setStatusToast(null), 3500);
+  };
 
   // Fetch data from Supabase
   const fetchData = async () => {
@@ -176,6 +193,7 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
   };
 
   useEffect(() => {
+    setSelectedKeys(new Set());
     fetchData();
   }, [selectedBranch, scope]);
 
@@ -318,6 +336,95 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  // Toggle row selection for bulk delete
+  const toggleSelectRow = (item) => {
+    const key = getRowKey(item);
+    setSelectedKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredList.length > 0 && filteredList.every(item => selectedKeys.has(getRowKey(item)));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedKeys(prev => {
+        const next = new Set(prev);
+        filteredList.forEach(item => next.delete(getRowKey(item)));
+        return next;
+      });
+    } else {
+      setSelectedKeys(prev => {
+        const next = new Set(prev);
+        filteredList.forEach(item => next.add(getRowKey(item)));
+        return next;
+      });
+    }
+  };
+
+  const selectedItems = useMemo(
+    () => filteredList.filter(item => selectedKeys.has(getRowKey(item))),
+    [filteredList, selectedKeys]
+  );
+
+  // Execute delete for single item or bulk items from Supabase
+  const executeDelete = async () => {
+    if (!confirmTarget) return;
+    const targets = confirmTarget.mode === 'single' ? [confirmTarget.item] : confirmTarget.items;
+    if (!targets || targets.length === 0) {
+      setConfirmTarget(null);
+      return;
+    }
+
+    const isBulk = confirmTarget.mode === 'bulk';
+    if (isBulk) setIsBulkDeleting(true);
+    else setDeletingKey(getRowKey(targets[0]));
+
+    try {
+      const whIds = targets.filter(i => i.source === 'warehouse').map(i => i.sourceId).filter(Boolean);
+      const storeIds = targets.filter(i => i.source === 'store').map(i => i.sourceId).filter(Boolean);
+
+      if (whIds.length > 0) {
+        const { error: whDelErr } = await supabase
+          .from('location_inventory')
+          .delete()
+          .in('id', whIds)
+          .eq('branch_id', selectedBranch);
+        if (whDelErr) throw whDelErr;
+      }
+
+      if (storeIds.length > 0) {
+        const { error: storeDelErr } = await supabase
+          .from('store_inventory')
+          .delete()
+          .in('id', storeIds)
+          .eq('branch_id', selectedBranch);
+        if (storeDelErr) throw storeDelErr;
+      }
+
+      const deletedKeySet = new Set(targets.map(getRowKey));
+      setRawData(prev => prev.filter(item => !deletedKeySet.has(getRowKey(item))));
+      setSelectedKeys(prev => {
+        const next = new Set(prev);
+        deletedKeySet.forEach(k => next.delete(k));
+        return next;
+      });
+
+      showToast('success', `ລຶບຂໍ້ມູນສຳເລັດ ${targets.length} ລາຍການ`);
+    } catch (err) {
+      console.error('Error deleting barcode record(s):', err);
+      showToast('error', `ລຶບບໍ່ສຳເລັດ: ${err.message}`);
+    } finally {
+      setDeletingKey(null);
+      setIsBulkDeleting(false);
+      setConfirmTarget(null);
+    }
   };
 
   return (
@@ -532,7 +639,7 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
         {/* Results Table */}
         <div className="flex-1 rounded-xl bg-slate-900 border border-slate-800 overflow-hidden flex flex-col shadow-lg">
           {/* Table Header Controls */}
-          <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <div className="flex items-center gap-2">
               <span>Showing</span>
               <span className="font-mono font-bold text-white">{filteredList.length}</span>
@@ -542,9 +649,33 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
                   Filter: {filterType}
                 </span>
               )}
+              {selectedItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmTarget({ mode: 'bulk', items: selectedItems })}
+                  disabled={isBulkDeleting}
+                  className="ml-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isBulkDeleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                  <span>ລຶບທີ່ເລືອກ ({selectedItems.length})</span>
+                </button>
+              )}
             </div>
-            <div className="text-[11px] font-mono text-slate-500">
-              Auto-Audit Protocol active
+            <div className="flex items-center gap-3">
+              {statusToast && (
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                    statusToast.type === 'success'
+                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+                      : 'bg-rose-950/70 text-rose-300 border-rose-700/60'
+                  }`}
+                >
+                  {statusToast.text}
+                </span>
+              )}
+              <div className="text-[11px] font-mono text-slate-500">
+                Auto-Audit Protocol active
+              </div>
             </div>
           </div>
 
@@ -563,14 +694,24 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
               </div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 bg-slate-950 border-b border-slate-800 text-slate-400 font-mono">
+                <thead className="sticky top-0 bg-slate-950 border-b border-slate-800 text-slate-400 font-mono z-10">
                   <tr>
+                    <th className="py-3 px-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        className="w-3.5 h-3.5 rounded border-slate-600 bg-slate-900 accent-rose-500 cursor-pointer"
+                        title="Select all visible"
+                      />
+                    </th>
                     <th className="py-3 px-4 w-12 text-center">#</th>
                     <th className="py-3 px-4 w-28">Source</th>
                     <th className="py-3 px-4 w-44">Barcode</th>
                     <th className="py-3 px-4 w-20 text-center">ຫຼັກ</th>
                     <th className="py-3 px-4 w-56">ລາຍລະອຽດທີ່ຜິດປົກກະຕິ (Detected Anomaly)</th>
-                    <th className="py-3 px-4 min-w-[200px]">ຊື່ສິນຄ້າ (Item Description)</th>
+                    <th className="py-3 px-4 min-w-[160px]">ຊື່ສິນຄ້າ (Item Description)</th>
+                    <th className="py-3 px-3 w-24 text-center">ຈັດການ (Delete)</th>
                     <th className="py-3 px-4 w-28">ພິກັດ (Location)</th>
                     <th className="py-3 px-4 w-28">Tag (ໜ້າຮ້ານ)</th>
                     <th className="py-3 px-4 w-20 text-center">Max Qty</th>
@@ -579,11 +720,23 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-sans">
-                  {filteredList.map((item, idx) => (
+                  {filteredList.map((item, idx) => {
+                    const rowKey = getRowKey(item);
+                    const isSelected = selectedKeys.has(rowKey);
+                    const isRowDeleting = deletingKey === rowKey;
+                    return (
                     <tr
-                      key={idx}
-                      className="hover:bg-slate-800/50 transition-colors group"
+                      key={rowKey}
+                      className={`hover:bg-slate-800/50 transition-colors group ${isSelected ? 'bg-rose-950/20' : ''}`}
                     >
+                      <td className="py-2.5 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectRow(item)}
+                          className="w-3.5 h-3.5 rounded border-slate-600 bg-slate-900 accent-rose-500 cursor-pointer"
+                        />
+                      </td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-500">
                         {idx + 1}
                       </td>
@@ -652,8 +805,26 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
                       </td>
 
                       {/* Item Name */}
-                      <td className="py-2.5 px-4 text-slate-200 max-w-[300px] truncate" title={item.itemName}>
+                      <td className="py-2.5 px-4 text-slate-200 max-w-[260px] truncate" title={item.itemName}>
                         {item.itemName}
+                      </td>
+
+                      {/* Delete Action */}
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTarget({ mode: 'single', item })}
+                          disabled={isRowDeleting || isBulkDeleting}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800/60 hover:border-rose-500 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
+                          title={`ລຶບລາຍການນີ້ອອກຈາກ ${item.source === 'warehouse' ? 'location_inventory' : 'store_inventory'}`}
+                        >
+                          {isRowDeleting ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={12} />
+                          )}
+                          <span>ລຶບ</span>
+                        </button>
                       </td>
 
                       {/* Location */}
@@ -700,13 +871,115 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {confirmTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !isBulkDeleting && !deletingKey && setConfirmTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-slate-900 border border-rose-500/40 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-rose-950/30">
+              <div className="flex items-center gap-2.5 text-rose-300">
+                <Trash2 size={18} className="text-rose-400" />
+                <h3 className="text-sm font-bold">ຢືນຢັນການລຶບຂໍ້ມູນ (Confirm Delete)</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                disabled={isBulkDeleting || !!deletingKey}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-300">
+              {confirmTarget.mode === 'single' ? (
+                <>
+                  <p className="text-slate-200 font-medium">
+                    ທ່ານຕ້ອງການລຶບລາຍການນີ້ອອກຈາກຖານຂໍ້ມູນແທ້ບໍ?
+                  </p>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 font-mono">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Barcode:</span>
+                      <span className="text-rose-300 font-bold break-all text-right">
+                        {confirmTarget.item.barcode || '(ຫວ່າງເປົ່າ / Null)'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Location:</span>
+                      <span className="text-cyan-300">{confirmTarget.item.location}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Source:</span>
+                      <span className="text-amber-300">{confirmTarget.item.sourceLabel}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Qty:</span>
+                      <span className="text-slate-200">{confirmTarget.item.qty}</span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-slate-200 font-medium">
+                    ທ່ານຕ້ອງການລຶບທັງໝົດ{' '}
+                    <span className="text-rose-400 font-bold">{confirmTarget.items.length} ລາຍການ</span>{' '}
+                    ທີ່ເລືອກໄວ້ອອກຈາກຖານຂໍ້ມູນແທ້ບໍ?
+                  </p>
+                  <div className="max-h-36 overflow-y-auto p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1 font-mono text-[11px]">
+                    {confirmTarget.items.map(it => (
+                      <div key={getRowKey(it)} className="flex justify-between gap-2 text-slate-300">
+                        <span className="text-rose-300 truncate">{it.barcode || '(Empty)'}</span>
+                        <span className="text-cyan-300 shrink-0">{it.location}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              <p className="text-[11px] text-rose-400/90">
+                ⚠️ ການລຶບນີ້ຈະລຶບອອກຈາກ Supabase ຖາວອນ (ບໍ່ສາມາດກູ້ຄືນໄດ້)
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                disabled={isBulkDeleting || !!deletingKey}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
+              >
+                ຍົກເລີກ
+              </button>
+              <button
+                type="button"
+                onClick={executeDelete}
+                disabled={isBulkDeleting || !!deletingKey}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow transition cursor-pointer disabled:opacity-50"
+              >
+                {(isBulkDeleting || !!deletingKey) ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                <span>ຢືນຢັນລຶບ</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

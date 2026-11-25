@@ -3,15 +3,24 @@
 // หลักการ: category_1 + category_2 ต้องเหลือ Rack เดียวเท่านั้นจึง assign
 
 export const PHONTHONG_BRANCH = "ໂພນຕ້ອງ";
-export const JMARTDD_BRANCH = "JmartDD";
+export const JMARTDD_BRANCH = "ດົງໂດກ";
+export const SOMVANG_BRANCH = "ສົມຫວັງ";
 
 export const isJmartDDBranch = (branchId) => {
   const s = String(branchId ?? "").trim().toLowerCase();
-  return s === "jmartdd" || s.includes("jmartdd") || s === "jmdd";
+  return s === "ດົງໂດກ" || s.includes("ດົງໂດກ") || s === "jmartdd" || s.includes("jmartdd") || s === "jmdd" || s === "dongdok";
 };
 
-export const getPhonthongStyleRackPrefix = (branchId) =>
-  isJmartDDBranch(branchId) ? "JMDD" : "JMPT";
+export const isSomvangBranch = (branchId) => {
+  const s = String(branchId ?? "").trim().toLowerCase();
+  return s === SOMVANG_BRANCH || s.includes(SOMVANG_BRANCH) || s === "somvang" || s === "sv" || s === "smf";
+};
+
+export const getPhonthongStyleRackPrefix = (branchId) => {
+  if (isSomvangBranch(branchId)) return "SMF";
+  if (isJmartDDBranch(branchId)) return "JMDD";
+  return "JMPT";
+};
 
 export const formatPhonthongStyleRack = (rackLocation, branchId) => {
   if (!rackLocation) return rackLocation;
@@ -25,7 +34,8 @@ export const isPhonthongStyleBranch = (branchId) => {
   return (
     s === PHONTHONG_BRANCH ||
     s.includes(PHONTHONG_BRANCH) ||
-    isJmartDDBranch(branchId)
+    isJmartDDBranch(branchId) ||
+    isSomvangBranch(branchId)
   );
 };
 

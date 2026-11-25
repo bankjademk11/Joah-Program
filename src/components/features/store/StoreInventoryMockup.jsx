@@ -9,7 +9,7 @@ import { getStoreRackSuggestions, validateStoreRack, mapPhonthongRackLocation } 
 import { logStoreInventoryHistory } from '../../../utils/supabaseSync';
 import { PHONTHONG_BRANCH, getPhonthongRackDecision, isPhonthongStyleBranch } from '../../../utils/phonthongRackRules';
 
-const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)'];
+const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'ດົງໂດກ', 'ສົມຫວັງ', 'ເທຣນນິ້ງ (Training)'];
 const MEGAMALL = 'ເມກ້າມໍ';
 
 const StoreInventoryMockup = ({ onBack, currentUser, isAdmin, initialBranch }) => {
@@ -391,7 +391,7 @@ const StoreInventoryMockup = ({ onBack, currentUser, isAdmin, initialBranch }) =
   // ============================================================
   const handleAutoAssignPhonthongRacks = async () => {
     if (!isPhonthongStyleBranch(selectedBranch)) {
-      toast.error('ຟັງຊັ່ນນີ້ຮອງຮັບສະເພາະສາຂາ ໂພນຕ້ອງ / JmartDD ເທົ່ານັ້ນ');
+      toast.error('ຟັງຊັ່ນນີ້ຮອງຮັບສະເພາະສາຂາ ໂພນຕ້ອງ / ດົງໂດກ / ສົມຫວັງ ເທົ່ານັ້ນ');
       return;
     }
 

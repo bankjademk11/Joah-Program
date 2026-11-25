@@ -11,7 +11,7 @@ import {
 } from "../../utils/phonthongRackRules";
 
 const DEFAULT_BRANCH = "ໂພນຕ້ອງ";
-const BRANCH_OPTIONS = ["ໂພນຕ້ອງ", "JmartDD", "ໂພນສີນວນ", "ສີວິໄລ", "ວັງຊາຍ", "ຕະຫຼາດລາວ", "ເມກ້າມໍ"];
+const BRANCH_OPTIONS = ["ໂພນຕ້ອງ", "ດົງໂດກ", "ສົມຫວັງ", "ໂພນສີນວນ", "ສີວິໄລ", "ວັງຊາຍ", "ຕະຫຼາດລາວ", "ເມກ້າມໍ"];
 const BATCH_SIZE = 500;
 
 const aliases = {
@@ -473,7 +473,7 @@ export default function MasterDataImport({
 
   const [dragging, setDragging] = useState(false);
 
-  const branchId = customBranch.trim() || branch;
+  const branchId = branch === "__custom__" ? customBranch.trim() : branch;
 
   const preview = useMemo(
     () => parsed?.rows.slice(0, 8) || [],
@@ -1451,11 +1451,19 @@ export default function MasterDataImport({
           }
 
           if (newInserts.length > 0) {
+            const dedupedInserts = [
+              ...new Map(
+                newInserts.map((r) => [
+                  `${r.barcode_no}::${r.shelf_location || ""}::${r.branch_id}`,
+                  r,
+                ]),
+              ).values(),
+            ];
             const { error: err2 } = await client
               .from("store_inventory")
-              .upsert(newInserts, { onConflict: "barcode_no,shelf_location,branch_id" });
+              .upsert(dedupedInserts, { onConflict: "barcode_no,shelf_location,branch_id" });
             if (err2) {
-              const { error: err3 } = await client.from("store_inventory").insert(newInserts);
+              const { error: err3 } = await client.from("store_inventory").insert(dedupedInserts);
               if (err3) throw err3;
             }
           }
@@ -1906,6 +1914,7 @@ export default function MasterDataImport({
                       setFile(null);
                       setParsed(null);
                       setNotice(null);
+                      if (inputRef.current) inputRef.current.value = "";
                     }}
                     className={`rounded-2xl px-4 py-2.5 text-xs font-extrabold transition shadow-sm border ${importMode === "master_data"
                       ? "border-emerald-600 bg-emerald-600 text-white"
@@ -1921,6 +1930,7 @@ export default function MasterDataImport({
                       setFile(null);
                       setParsed(null);
                       setNotice(null);
+                      if (inputRef.current) inputRef.current.value = "";
                     }}
                     className={`rounded-2xl px-4 py-2.5 text-xs font-extrabold transition shadow-sm border ${importMode === "store_inventory"
                       ? "border-emerald-600 bg-emerald-600 text-white"
@@ -1936,6 +1946,7 @@ export default function MasterDataImport({
                       setFile(null);
                       setParsed(null);
                       setNotice(null);
+                      if (inputRef.current) inputRef.current.value = "";
                     }}
                     className={`rounded-2xl px-4 py-2.5 text-xs font-extrabold transition shadow-sm border ${importMode === "sales_import"
                       ? "border-orange-500 bg-orange-500 text-white"
@@ -2124,7 +2135,9 @@ export default function MasterDataImport({
                   setParsed(null);
                   setFile(null);
                   setInspectResult(null);
+                  setCopyInspectResult(null);
                   setNotice(null);
+                  if (inputRef.current) inputRef.current.value = "";
                 }}
                 className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-4 focus:ring-emerald-100"
               >
@@ -2148,6 +2161,8 @@ export default function MasterDataImport({
                       setParsed(null);
                       setFile(null);
                       setInspectResult(null);
+                      setCopyInspectResult(null);
+                      if (inputRef.current) inputRef.current.value = "";
                     }}
                     placeholder="ພິມຊື່ສາຂາ..."
                     className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-100"
@@ -2540,9 +2555,11 @@ export default function MasterDataImport({
                 type="file"
                 accept=".xlsx,.xls,.csv"
                 hidden
-                onChange={(e) =>
-                  readFile(e.target.files?.[0])
-                }
+                onChange={(e) => {
+                  const selected = e.target.files?.[0];
+                  e.target.value = "";
+                  readFile(selected);
+                }}
               />
 
               <div className="relative px-5 py-14 sm:px-10 sm:py-16">

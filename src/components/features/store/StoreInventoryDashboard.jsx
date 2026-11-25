@@ -16,7 +16,7 @@ import {
   isMissingCrossBranchColumnError,
 } from '../../../utils/crossBranchRequest';
 
-const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)'];
+const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'ດົງໂດກ', 'ສົມຫວັງ', 'ເທຣນນິ້ງ (Training)'];
 const MEGAMALL = 'ເມກ້າມໍ';
 
 const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, onOpenStoreInbox }) => {
@@ -419,7 +419,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
     if (!isPhonthong) return { readyCount: 0, pendingCount: 0, inboundReadyCount: 0 };
     const readyBarcodes = new Set();
     for (const r of results) {
-      if (r.barcode && Number(r.sivilayWarehouseQty || 0) > 0) {
+      if (r.barcode && Number(r.sivilayWarehouseQty || 0) > 5) {
         readyBarcodes.add(r.barcode);
       }
     }
@@ -439,7 +439,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
   // ============================================================
   const handleAutoAssignPhonthongRacks = async () => {
     if (!isPhonthongStyleBranch(selectedBranch)) {
-      toast.error('ຟັງຊັ່ນນີ້ຮອງຮັບສະເພາະສາຂາ ໂພນຕ້ອງ / JmartDD ເທົ່ານັ້ນ');
+      toast.error('ຟັງຊັ່ນນີ້ຮອງຮັບສະເພາະສາຂາ ໂພນຕ້ອງ / ດົງໂດກ / ສົມຫວັງ ເທົ່ານັ້ນ');
       return;
     }
 
@@ -485,7 +485,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
               .from('store_inventory')
               .update({
                 shelf_location: decision.rackLocation,
-                ...( (!item.category1 && !item.category_1 && decision.normalizedCategory1) ? { category_1_actual: decision.normalizedCategory1 } : {} ),
+                ...((!item.category1 && !item.category_1 && decision.normalizedCategory1) ? { category_1_actual: decision.normalizedCategory1 } : {}),
                 updated_by: currentUser?.name || 'Auto-Assign Bot',
                 last_updated: new Date().toISOString()
               })

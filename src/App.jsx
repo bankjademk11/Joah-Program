@@ -1225,7 +1225,8 @@ function AppContent() {
                             <option value="ເມກ້າມໍ">ເມກ້າມໍ</option>
                             <option value="ໂພນສີນວນ">ໂພນສີນວນ</option>
                             <option value="ໂພນຕ້ອງ">ໂພນຕ້ອງ</option>
-                            <option value="JmartDD">JmartDD</option>
+                            <option value="ດົງໂດກ">ດົງໂດກ</option>
+                            <option value="ສົມຫວັງ">ສົມຫວັງ</option>
                             <option value="ເທຣນນິ້ງ (Training)">🎓 ເທຣນນິ້ງ (Training)</option>
                           </select>
                         </div>
@@ -1291,7 +1292,8 @@ function AppContent() {
                               {isAdmin && <option value="ເມກ້າມໍ">ເມກ້າມໍ</option>}
                               <option value="ໂພນສີນວນ">ໂພນສີນວນ</option>
                               {isAdmin && <option value="ໂພນຕ້ອງ">ໂພນຕ້ອງ</option>}
-                              {isAdmin && <option value="JmartDD">JmartDD</option>}
+                              {isAdmin && <option value="ດົງໂດກ">ດົງໂດກ</option>}
+                              {isAdmin && <option value="ສົມຫວັງ">ສົມຫວັງ</option>}
                               {isAdmin && <option value="ເທຣນນິ້ງ (Training)">🎓 ເທຣນນິ້ງ (Training)</option>}
                             </select>
                           </div>
@@ -1366,7 +1368,7 @@ function AppContent() {
                         {/* Branch Selector */}
                         {(() => {
                           const branches = isAdmin
-                            ? ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)']
+                            ? ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'ດົງໂດກ', 'ສົມຫວັງ', 'ເທຣນນິ້ງ (Training)']
                             : [user?.branch_id].filter(Boolean);
 
                           if (branches.length <= 1) return null;
@@ -1759,7 +1761,8 @@ function AppContent() {
                             <option value="ວັງຊາຍ">ວັງຊາຍ</option>
                             <option value="ເມກ້າມໍ">ເມກ້າມໍ</option>
                             <option value="ໂພນຕ້ອງ">ໂພນຕ້ອງ</option>
-                            <option value="JmartDD">JmartDD</option>
+                            <option value="ດົງໂດກ">ດົງໂດກ</option>
+                            <option value="ສົມຫວັງ">ສົມຫວັງ</option>
                             <option value="ເທຣນນິ້ງ (Training)">🎓 ເທຣນນິ້ງ (Training)</option>
                           </select>
                           <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={14} />
@@ -1797,7 +1800,8 @@ function AppContent() {
                             <option value="ວັງຊາຍ">ວັງຊາຍ</option>
                             <option value="ເມກ້າມໍ">ເມກ້າມໍ</option>
                             <option value="ໂພນຕ້ອງ">ໂພນຕ້ອງ</option>
-                            <option value="JmartDD">JmartDD</option>
+                            <option value="ດົງໂດກ">ດົງໂດກ</option>
+                            <option value="ສົມຫວັງ">ສົມຫວັງ</option>
                             <option value="ເທຣນນິ້ງ (Training)">🎓 ເທຣນນິ້ງ (Training)</option>
                           </select>
                           <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 text-sky-500 pointer-events-none" size={16} />
@@ -1901,7 +1905,7 @@ function AppContent() {
                         {/* Branch Selector array for Store Request */}
                         {(() => {
                           const branches = isAdmin
-                            ? ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)']
+                            ? ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'ດົງໂດກ', 'ສົມຫວັງ', 'ເທຣນນິ້ງ (Training)']
                             : [user?.branch_id].filter(Boolean);
 
                           if (branches.length <= 1) return null;

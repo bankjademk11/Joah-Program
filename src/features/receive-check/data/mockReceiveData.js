@@ -14,12 +14,13 @@
 export const allBranches = [
   { tag: 'LAK8', name: 'LAK8 (ຫຼັກ 8)' },
   { tag: 'PSN', name: 'PSN (ໂພນສີນວນ)' },
-  { tag: 'VX',  name: 'VX (ວັງຊາຍ)' },
+  { tag: 'VX', name: 'VX (ວັງຊາຍ)' },
   { tag: 'SVL', name: 'SVL (ສີວິໄລ)' },
   { tag: 'TLL', name: 'TLL (ຕະຫຼາດລາວ)' },
   { tag: 'PTX', name: 'PTX (ປະຕູໄຊ)' },
   { tag: 'JMPT', name: 'JMPT (ໂພນຕ້ອງ)' },
-  { tag: 'JmartDD', name: 'JmartDD' }
+  { tag: 'JmartDD', name: 'ດົງໂດກ (JmartDD)' },
+  { tag: 'SV', name: 'SV (ສົມຫວັງ)' }
 ];
 
 export const metadata = {

@@ -12,7 +12,11 @@ const BRANCHES: { odoo_id: number; branch_id: string }[] = [
     { odoo_id: 173, branch_id: 'ໂພນສີນວນ' },
     { odoo_id: 8, branch_id: 'ວັງຊາຍ' },
     { odoo_id: 5, branch_id: 'ໂພນຕ້ອງ' },
+    { odoo_id: 4, branch_id: 'ດົງໂດກ' },
+    { odoo_id: 688, branch_id: 'ສົມຫວັງ' },
 ];
+
+const ALL_ALLOWED_COMPANY_IDS = BRANCHES.map(b => b.odoo_id);
 
 // ── Shared helpers ────────────────────────────────────────────
 async function syncBranch(
@@ -69,7 +73,10 @@ async function syncBranch(
                 kwargs: {
                     fields: ['id', 'product_id', 'qty', 'price_unit', 'price_subtotal_incl', 'create_date'],
                     order: 'id asc',
-                    limit: 2000
+                    limit: 2000,
+                    context: {
+                        allowed_company_ids: ALL_ALLOWED_COMPANY_IDS
+                    }
                 }
             }
         })

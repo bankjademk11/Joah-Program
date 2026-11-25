@@ -152,7 +152,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
   const [boPageSize, setBoPageSize] = useState(50); // ทีละ 50 รายการ
   const [boLoadProgress, setBoLoadProgress] = useState({ loaded: 0, isChunking: false });
 
-  const branches = ['VX', 'SVL', 'TLL', 'PTX', 'PSN', 'LAK8', 'JMPT', 'JmartDD'];
+  const branches = ['VX', 'SVL', 'TLL', 'PTX', 'PSN', 'SV', 'LAK8', 'JMPT', 'JmartDD'];
 
   // Floating Toast Notification State
   const [toast, setToast] = useState(null);
@@ -1887,7 +1887,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
                           : 'border-slate-200 hover:border-slate-300 text-slate-600'}`}
                       >
-                        {b}
+                        {b === 'JmartDD' ? 'ດົງໂດກ' : b}
                       </button>
                     ))}
                   </div>
@@ -1899,8 +1899,8 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
                       <label className="text-xs font-black uppercase tracking-wider text-indigo-400 mb-1.5 block">
                         ສາຂາເຈົ້າຂອງສິນຄ້າ (Owner Branch)
                       </label>
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {['VX', 'SVL', 'TLL', 'PTX', 'PSN'].map(b => (
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                        {['VX', 'SVL', 'TLL', 'PTX', 'PSN', 'SV'].map(b => (
                           <button
                             key={b}
                             onClick={() => setLak8OwnerBranch(b)}

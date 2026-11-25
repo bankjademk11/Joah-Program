@@ -13,7 +13,7 @@ import BarcodeScannerModal from '../../ui/BarcodeScannerModal';
 import PhonthongRackAuditorModal from './PhonthongRackAuditorModal';
 import { isPhonthongStyleBranch } from '../../../utils/phonthongRackRules';
 
-const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'JmartDD', 'ເທຣນນິ້ງ (Training)'];
+const BRANCHES = ['ຕະຫຼາດລາວ', 'ສີວິໄລ', 'ວັງຊາຍ', 'ໂພນສີນວນ', 'ເມກ້າມໍ', 'ໂພນຕ້ອງ', 'ດົງໂດກ', 'ສົມຫວັງ', 'ເທຣນນິ້ງ (Training)'];
 const ITEMS_PER_PAGE = 50;
 
 const MEGAMALL = 'ເມກ້າມໍ';

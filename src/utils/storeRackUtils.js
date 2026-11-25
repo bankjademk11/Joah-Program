@@ -38,6 +38,9 @@ export const PHONTHONG_ALL_RACKS = [
 // ໂລໜ້າຮ້ານ JMDD ສຳລັບສາຂາ JmartDD (JMDD. A-1 ຮອດ F-8 ແລະ G-1 ຮອດ G-20)
 export const JMARTDD_ALL_RACKS = PHONTHONG_ALL_RACKS.map(r => replacePhonthongPrefix(r, 'JMDD'));
 
+// ໂລໜ້າຮ້ານ SMF ສຳລັບສາຂາ ສົມຫວັງ (SMF. A-1 ຮອດ F-8 ແລະ G-1 ຮອດ G-20)
+export const SOMVANG_ALL_RACKS = PHONTHONG_ALL_RACKS.map(r => replacePhonthongPrefix(r, 'SMF'));
+
 export const STORE_BRANCH_RACK_RULES = {
     'ຕະຫຼາດລາວ': {
         'INTERIOR': [
@@ -251,7 +254,7 @@ export const JMARTDD_RACKS_BY_CATEGORY = Object.fromEntries(
     ])
 );
 
-STORE_BRANCH_RACK_RULES['JmartDD'] = {
+STORE_BRANCH_RACK_RULES['ດົງໂດກ'] = {
     'KITCHEN': [{ zones: JMARTDD_RACKS_BY_CATEGORY['KITCHEN'], maxLevel: 0, format: 'store_exact' }],
     'STATIONERY': [{ zones: JMARTDD_RACKS_BY_CATEGORY['STATIONERY'], maxLevel: 0, format: 'store_exact' }],
     'STORAGE': [{ zones: JMARTDD_RACKS_BY_CATEGORY['STORAGE'], maxLevel: 0, format: 'store_exact' }],
@@ -263,6 +266,28 @@ STORE_BRANCH_RACK_RULES['JmartDD'] = {
     'CLEANING': [{ zones: JMARTDD_RACKS_BY_CATEGORY['CLEANING'], maxLevel: 0, format: 'store_exact' }],
     'TOOL/DIGITAL': [{ zones: JMARTDD_RACKS_BY_CATEGORY['TOOL/DIGITAL'], maxLevel: 0, format: 'store_exact' }],
     'EVENT': [{ zones: JMARTDD_RACKS_BY_CATEGORY['EVENT'], maxLevel: 0, format: 'store_exact' }]
+};
+STORE_BRANCH_RACK_RULES['JmartDD'] = STORE_BRANCH_RACK_RULES['ດົງໂດກ'];
+
+export const SOMVANG_RACKS_BY_CATEGORY = Object.fromEntries(
+    Object.entries(PHONTHONG_RACKS_BY_CATEGORY).map(([cat, racks]) => [
+        cat,
+        racks.map(r => replacePhonthongPrefix(r, 'SMF'))
+    ])
+);
+
+STORE_BRANCH_RACK_RULES['ສົມຫວັງ'] = {
+    'KITCHEN': [{ zones: SOMVANG_RACKS_BY_CATEGORY['KITCHEN'], maxLevel: 0, format: 'store_exact' }],
+    'STATIONERY': [{ zones: SOMVANG_RACKS_BY_CATEGORY['STATIONERY'], maxLevel: 0, format: 'store_exact' }],
+    'STORAGE': [{ zones: SOMVANG_RACKS_BY_CATEGORY['STORAGE'], maxLevel: 0, format: 'store_exact' }],
+    'INTERIOR': [{ zones: SOMVANG_RACKS_BY_CATEGORY['INTERIOR'], maxLevel: 0, format: 'store_exact' }],
+    'TOYS': [{ zones: SOMVANG_RACKS_BY_CATEGORY['TOYS'], maxLevel: 0, format: 'store_exact' }],
+    'FASHION': [{ zones: SOMVANG_RACKS_BY_CATEGORY['FASHION'], maxLevel: 0, format: 'store_exact' }],
+    'BEAUTY': [{ zones: SOMVANG_RACKS_BY_CATEGORY['BEAUTY'], maxLevel: 0, format: 'store_exact' }],
+    'SPORTS': [{ zones: SOMVANG_RACKS_BY_CATEGORY['SPORTS'], maxLevel: 0, format: 'store_exact' }],
+    'CLEANING': [{ zones: SOMVANG_RACKS_BY_CATEGORY['CLEANING'], maxLevel: 0, format: 'store_exact' }],
+    'TOOL/DIGITAL': [{ zones: SOMVANG_RACKS_BY_CATEGORY['TOOL/DIGITAL'], maxLevel: 0, format: 'store_exact' }],
+    'EVENT': [{ zones: SOMVANG_RACKS_BY_CATEGORY['EVENT'], maxLevel: 0, format: 'store_exact' }]
 };
 
 // เติมกฎ Phonthong ลงใน STORE_BRANCH_RACK_RULES
@@ -295,7 +320,8 @@ const resolveStoreBranchId = (branchId) => {
     if (normalizedId === 'VX' || normalizedId.includes('ວັງຊາຍ')) return 'ວັງຊາຍ';
     if (normalizedId === 'TLL' || normalizedId.includes('ຕະຫຼາດລາວ')) return 'ຕະຫຼາດລາວ';
     if (normalizedId === 'PTX' || normalizedId.includes('ປະຕູໄຊ')) return 'ປະຕູໄຊ';
-    if (normalizedId === 'JMARTDD' || normalizedId.includes('JMARTDD') || normalizedId === 'JMDD') return 'JmartDD';
+    if (normalizedId === 'JMARTDD' || normalizedId.includes('JMARTDD') || normalizedId === 'JMDD' || normalizedId.includes('ດົງໂດກ') || normalizedId.includes('DONGDOK')) return 'ດົງໂດກ';
+    if (normalizedId === 'SV' || normalizedId === 'SMF' || normalizedId.includes('ສົມຫວັງ') || normalizedId.includes('SOMVANG')) return 'ສົມຫວັງ';
     if (normalizedId === 'JMPT' || normalizedId === 'PT' || normalizedId.includes('ໂພນຕ້ອງ') || normalizedId.includes('PHONTHONG')) return 'ໂພນຕ້ອງ';
     if (normalizedId.includes('ເທຣນ') || normalizedId.includes('ເທຮນ') || normalizedId.includes('TRAINING')) return 'ເທຣນນິ້ງ (Training)';
 
@@ -380,9 +406,10 @@ export const validateStoreRack = (rack, category, branchId) => {
  */
 export const mapPhonthongRackLocation = ({ category1, category2, branchId = 'ໂພນຕ້ອງ' }) => {
     const resolved = resolveStoreBranchId(branchId);
-    if (resolved !== 'ໂພນຕ້ອງ' && resolved !== 'JmartDD') return null;
+    if (resolved !== 'ໂພນຕ້ອງ' && resolved !== 'ດົງໂດກ' && resolved !== 'JmartDD' && resolved !== 'ສົມຫວັງ') return null;
     const baseRack = mapPhonthongRackBase({ category1, category2, branchId: 'ໂພນຕ້ອງ' });
-    return baseRack ? replacePhonthongPrefix(baseRack, resolved === 'JmartDD' ? 'JMDD' : 'JMPT') : null;
+    const prefix = resolved === 'ສົມຫວັງ' ? 'SMF' : (resolved === 'ດົງໂດກ' || resolved === 'JmartDD') ? 'JMDD' : 'JMPT';
+    return baseRack ? replacePhonthongPrefix(baseRack, prefix) : null;
 };
 
 const mapPhonthongRackBase = ({ category1, category2, branchId = 'ໂພນຕ້ອງ' }) => {
