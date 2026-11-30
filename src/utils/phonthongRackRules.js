@@ -62,6 +62,24 @@ export const PHONTHONG_RACKS_BY_CATEGORY = {
   INTERIOR: ["JMPT. G-15", "JMPT. G-16", "JMPT. G-17"],
 };
 
+export const JMARTDD_RACKS_BY_CATEGORY = {
+  FASHION: [
+    "JMDD01-1", "JMDD01-2", "JMDD01-3", "JMDD01-4",
+    "JMDD01-5", "JMDD01-6", "JMDD01-7", "JMDD01-8",
+  ],
+  KITCHEN: [
+    "JMDD02-1", "JMDD02-2", "JMDD02-3", "JMDD02-4",
+    "JMDD02-5", "JMDD02-6", "JMDD02-7", "JMDD02-8",
+    "JMDD03-1", "JMDD03-2", "JMDD03-3", "JMDD03-4", "JMDD03-5",
+    "JMDD04-2", "JMDD04-3", "JMDD04-4",
+    "JMDDW06", "JMDDW07", "JMDDW08", "JMDDW09",
+  ],
+  CLEANING: ["JMDD03-6", "JMDD03-7", "JMDD03-8", "JMDD04-5"],
+  "TOOL/DIGITAL": ["JMDD04-1", "JMDD04-6", "JMDD04-7", "JMDD04-8"],
+  STATIONERY: ["JMDDW01", "JMDDW02", "JMDDW03"],
+  TOYS: ["JMDDW04", "JMDDW05"],
+};
+
 export const KOREAN_TO_ENGLISH_CATEGORY_1 = {
   "패션잡화": "FASHION",
   "주방용품": "KITCHEN",
@@ -560,6 +578,29 @@ export function getPhonthongRackDecision({ branchId, category1, category2 }) {
 
   if (!normalizedCategory1) {
     return { rackLocation: null, candidates: [], status: "SKIP", reason: "category_1_missing_or_unsupported" };
+  }
+
+  // ດົງໂດກ (JMDD) ໃຊ້ຜັງ Rack ສະເພາະຂອງຕົວເອງ (JMDD01-1..JMDD04-8, JMDDW01..JMDDW09)
+  if (isJmartDDBranch(branchId)) {
+    const ddCandidates = JMARTDD_RACKS_BY_CATEGORY[normalizedCategory1] || [];
+    if (ddCandidates.length === 0) {
+      return {
+        rackLocation: null,
+        candidates: [],
+        status: "SKIP",
+        reason: "category_not_in_layout",
+        normalizedCategory1,
+        normalizedCategory2,
+      };
+    }
+    return {
+      rackLocation: ddCandidates[0],
+      candidates: ddCandidates,
+      status: "ASSIGNED",
+      reason: ddCandidates.length === 1 ? "single_confirmed_rack" : "default_first_candidate_rack",
+      normalizedCategory1,
+      normalizedCategory2,
+    };
   }
 
   const candidates = getCandidates(normalizedCategory1, normalizedCategory2);

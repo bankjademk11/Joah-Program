@@ -468,8 +468,8 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
         const { barcode: odooRef, name } = splitProduct(item.product_id?.[1]);
         const ean13 = trueBarcodes[pId] || '';
         return name.toLowerCase().includes(term) ||
-               odooRef.toLowerCase().includes(term) ||
-               ean13.toLowerCase().includes(term);
+            odooRef.toLowerCase().includes(term) ||
+            ean13.toLowerCase().includes(term);
     });
 
     const filteredDetailedSales = detailedSales.filter(item => {
@@ -481,10 +481,10 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
         const orderName = item.order_id?.[1]?.toLowerCase() || '';
         const customerName = item.partner_id?.[1]?.toLowerCase() || '';
         return name.toLowerCase().includes(term) ||
-               odooRef.toLowerCase().includes(term) ||
-               ean13.toLowerCase().includes(term) ||
-               orderName.includes(term) ||
-               customerName.includes(term);
+            odooRef.toLowerCase().includes(term) ||
+            ean13.toLowerCase().includes(term) ||
+            orderName.includes(term) ||
+            customerName.includes(term);
     });
 
     const totalQty = filteredSales.reduce((sum, i) => sum + (i.qty || 0), 0);
@@ -632,10 +632,10 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
                     const orderName = item.order_id?.[1]?.toLowerCase() || '';
                     const customerName = item.partner_id?.[1]?.toLowerCase() || '';
                     return name.toLowerCase().includes(term) ||
-                           odooRef.toLowerCase().includes(term) ||
-                           ean13.toLowerCase().includes(term) ||
-                           orderName.includes(term) ||
-                           customerName.includes(term);
+                        odooRef.toLowerCase().includes(term) ||
+                        ean13.toLowerCase().includes(term) ||
+                        orderName.includes(term) ||
+                        customerName.includes(term);
                 });
             }
 
@@ -875,7 +875,7 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
             const BORDER = { style: 'thin', color: { argb: 'FF888888' } };
             const ALL_BORDERS = { top: BORDER, left: BORDER, bottom: BORDER, right: BORDER };
             const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-            const TOTAL_FILL  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7ED' } };
+            const TOTAL_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7ED' } };
 
             try {
                 const imgResp = await fetch(JoahLogo);
@@ -959,7 +959,7 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
             } else {
                 // ── Thumbnail Image Template ────────────────────────────────────
                 const headers = ['#', 'ຮູບສິນຄ້າ (Thumbnail)', 'ບາໂຄດ 13 ຫຼັກ (Barcode)', 'ຊື່ສິນຄ້າ (Product Name)', 'ຈຳນວນ (Qty)', 'ຍອດ (LAK)'];
-                
+
                 // Column widths: # (6), Thumbnail (17), Barcode (22), Product Name (45), Qty (14), Revenue (20)
                 // Column B = 17 units × 7.5px/unit = 127.5px wide
                 ws.columns = [
@@ -1042,10 +1042,10 @@ export default function OdooSalesViewer({ onBack, userBranch, isAdmin }) {
                         cell.value = v;
                         cell.font = FONT;
                         cell.border = ALL_BORDERS;
-                        cell.alignment = { 
-                            vertical: 'middle', 
+                        cell.alignment = {
+                            vertical: 'middle',
                             wrapText: ci === 3, // Wrap product name
-                            horizontal: ci === 0 || ci === 1 ? 'center' : (typeof v === 'number' ? 'right' : 'left') 
+                            horizontal: ci === 0 || ci === 1 ? 'center' : (typeof v === 'number' ? 'right' : 'left')
                         };
                     });
 

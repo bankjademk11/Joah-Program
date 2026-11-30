@@ -1,6 +1,41 @@
 export const CROSS_BRANCH_DEFAULT_TARGET = 'ສີວິໄລ';
+export const CROSS_BRANCH_TALADLAO_TARGET = 'ຕະຫຼາດລາວ';
 export const REQUEST_TYPE_SAME = 'same_branch';
 export const REQUEST_TYPE_CROSS = 'cross_branch';
+
+/**
+ * Resolve the supplier warehouse branch for cross-branch requisitions based on requester branch:
+ * - ດົງໂດກ (JmartDD / JMDD / Dongdok) requests from ຕະຫຼາດລາວ (TLL)
+ * - Other Phonthong-style branches (ໂພນຕ້ອງ, ສົມຫວັງ, etc.) request from ສີວິໄລ (SVL)
+ */
+export const getCrossBranchTargetBranch = (sourceBranch) => {
+  const s = String(sourceBranch ?? '').trim().toLowerCase();
+  if (
+    s === 'ດົງໂດກ' ||
+    s.includes('ດົງໂດກ') ||
+    s === 'jmartdd' ||
+    s.includes('jmartdd') ||
+    s === 'jmdd' ||
+    s === 'dongdok'
+  ) {
+    return CROSS_BRANCH_TALADLAO_TARGET;
+  }
+  return CROSS_BRANCH_DEFAULT_TARGET;
+};
+
+/**
+ * Short display code for a cross-branch supplier branch (e.g. SVL, TLL).
+ */
+export const getCrossBranchShortCode = (targetBranch) => {
+  const s = String(targetBranch ?? '').trim().toLowerCase();
+  if (s === 'ຕະຫຼາດລາວ' || s.includes('ຕະຫຼາດລາວ') || s.includes('talad') || s === 'tll') {
+    return 'TLL';
+  }
+  if (s === 'ສີວິໄລ' || s.includes('ສີວິໄລ') || s.includes('sivilay') || s === 'svl') {
+    return 'SVL';
+  }
+  return String(targetBranch || 'SVL');
+};
 
 /**
  * Determine whether a store_requests row represents a cross-branch requisition.
@@ -62,11 +97,12 @@ export const CROSS_BRANCH_SQL_NOTICE =
 export const buildCrossBranchPayloadRows = ({
   items = [],
   sourceBranch,
-  targetBranch = CROSS_BRANCH_DEFAULT_TARGET,
+  targetBranch,
   requesterStr,
   note = '',
   batchId = generateCrossBranchBatchId(),
 }) => {
+  const resolvedTargetBranch = targetBranch || getCrossBranchTargetBranch(sourceBranch);
   const cleanNote = String(note || '').trim() || null;
   return items.map((item) => ({
     barcode: String(item.barcode || '').trim(),
@@ -75,7 +111,7 @@ export const buildCrossBranchPayloadRows = ({
     status: 'pending',
     request_by: requesterStr,
     branch_id: sourceBranch,
-    target_branch_id: targetBranch,
+    target_branch_id: resolvedTargetBranch,
     request_type: REQUEST_TYPE_CROSS,
     request_note: cleanNote,
     batch_id: batchId,
@@ -135,7 +171,7 @@ export const groupCrossBranchBatches = (rows = []) => {
         created_at: req.created_at,
         updated_at: req.updated_at,
         branch_id: req.branch_id,
-        target_branch_id: req.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET,
+        target_branch_id: req.target_branch_id || getCrossBranchTargetBranch(req.branch_id),
         request_by: req.request_by,
         accepted_by: req.accepted_by || null,
         store_confirmed_by: req.store_confirmed_by || null,

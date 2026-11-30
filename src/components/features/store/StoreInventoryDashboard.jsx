@@ -13,6 +13,7 @@ import {
   CROSS_BRANCH_DEFAULT_TARGET,
   REQUEST_TYPE_CROSS,
   buildCrossBranchStatusMap,
+  getCrossBranchTargetBranch,
   isMissingCrossBranchColumnError,
 } from '../../../utils/crossBranchRequest';
 
@@ -39,8 +40,9 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
   const [sharedOrderCounts, setSharedOrderCounts] = useState({});
   const [crossBranchRequests, setCrossBranchRequests] = useState([]);
 
-  // Check if branch uses Phonthong layout (ໂພນຕ້ອງ / JmartDD)
+  // Check if branch uses Phonthong layout (ໂພນຕ້ອງ / JmartDD / ສົມຫວັງ)
   const isPhonthong = isPhonthongStyleBranch(selectedBranch);
+  const crossBranchTarget = getCrossBranchTargetBranch(selectedBranch);
 
   // O(1) barcode lookup instead of scanning masterDataList for every row.
   const masterDataMap = useMemo(() => {
@@ -227,20 +229,20 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
               .in('barcode', chunk)
           );
 
-          // 🆕 Sivilay stock (Read-only reference for Phonthong)
+          // 🆕 Supplier branch stock (Read-only reference: ດົງໂດກ → ຕະຫຼາດລາວ, ໂພນຕ້ອງ/ສົມຫວັງ → ສີວິໄລ)
           if (isPhonthong) {
             sivilayStorePromises.push(
               supabase
                 .from('store_inventory')
                 .select('barcode_no, store_qty, shelf_location')
-                .eq('branch_id', 'ສີວິໄລ')
+                .eq('branch_id', crossBranchTarget)
                 .in('barcode_no', chunk)
             );
             sivilayWhPromises.push(
               supabase
                 .from('location_inventory')
                 .select('barcode_no, qty, rack_location')
-                .eq('branch_id', 'ສີວິໄລ')
+                .eq('branch_id', crossBranchTarget)
                 .in('barcode_no', chunk)
             );
           }
@@ -1181,6 +1183,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
             ? () => setShowCrossBranchModal(true)
             : null
         }
+        crossBranchTargetBranch={crossBranchTarget}
         crossBranchReadyCount={crossBranchDashboardCounts.readyCount}
         crossBranchPendingCount={crossBranchDashboardCounts.pendingCount}
         crossBranchInboundReadyCount={crossBranchDashboardCounts.inboundReadyCount}
@@ -1217,6 +1220,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
         onAddNewProduct={handleAddNewProduct}
         onOrderCountsSync={setSharedOrderCounts}
         crossBranchStatusMap={crossBranchStatusMap}
+        crossBranchTargetBranch={crossBranchTarget}
       />
 
       {/* ໂພນຕ້ອງ ເທົ່ານັ້ນ */}
@@ -1238,7 +1242,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
           inventoryData={results}
           orderCounts={sharedOrderCounts}
           sourceBranch={selectedBranch}
-          targetBranch={CROSS_BRANCH_DEFAULT_TARGET}
+          targetBranch={crossBranchTarget}
           currentUser={currentUser}
           crossBranchRequests={crossBranchRequests}
           onSubmitted={async (batchId) => {

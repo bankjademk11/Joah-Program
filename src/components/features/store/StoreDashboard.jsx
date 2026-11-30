@@ -1,5 +1,6 @@
 import { TrendingUp, CheckCircle, XCircle, AlertCircle, Sparkles, AlertTriangle, RefreshCw, PackageOpen, Eye, EyeOff, Layers, ListChecks, Truck } from 'lucide-react';
 import { useState } from 'react';
+import { getCrossBranchShortCode, getCrossBranchTargetBranch } from '../../../utils/crossBranchRequest';
 
 const StoreDashboard = ({
     stats,
@@ -10,11 +11,14 @@ const StoreDashboard = ({
     onOpenRackAuditor,
     branchName,
     onOpenCrossBranchRequest,
+    crossBranchTargetBranch,
     crossBranchReadyCount = 0,
     crossBranchPendingCount = 0,
     crossBranchInboundReadyCount = 0
 }) => {
     const [isZeroMode, setIsZeroMode] = useState(true);
+    const resolvedCrossTarget = crossBranchTargetBranch || getCrossBranchTargetBranch(branchName);
+    const resolvedCrossShort = getCrossBranchShortCode(resolvedCrossTarget);
 
     const cards = [
         {
@@ -104,17 +108,17 @@ const StoreDashboard = ({
                         <button
                             onClick={onOpenCrossBranchRequest}
                             className="relative flex items-center gap-1.5 sm:gap-3 px-3 sm:px-5 py-1.5 sm:py-3.5 rounded-xl sm:rounded-[1.75rem] border transition-all duration-300 hover:scale-105 active:scale-95 bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-md sm:shadow-xl sm:shadow-sky-500/25 border-sky-400/40"
-                            title="ຂໍເບີກສິນຄ້າຂ້າມສາຂາຈາກ ສີວິໄລ (SVL)"
+                            title={`ຂໍເບີກສິນຄ້າຂ້າມສາຂາຈາກ ${resolvedCrossTarget} (${resolvedCrossShort})`}
                         >
                             <div className="p-1 sm:p-2 rounded-md sm:rounded-xl bg-white/20 text-white">
                                 <Truck size={12} className="sm:w-[18px] sm:h-[18px]" />
                             </div>
                             <div className="text-left">
                                 <p className="hidden sm:block text-[10px] font-black uppercase tracking-widest opacity-85">
-                                    Cross-Branch · SVL ມີ {crossBranchReadyCount}
+                                    Cross-Branch · {resolvedCrossShort} ມີ {crossBranchReadyCount}
                                 </p>
                                 <p className="text-[9px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap">
-                                    ຂໍເບີກຈາກ ສີວິໄລ
+                                    ຂໍເບີກຈາກ {resolvedCrossTarget}
                                 </p>
                             </div>
                             {(crossBranchInboundReadyCount > 0 || crossBranchPendingCount > 0) && (

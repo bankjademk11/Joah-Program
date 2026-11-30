@@ -17,15 +17,17 @@ import {
   buildCrossBranchStatusMap,
   formatUserActor,
   generateCrossBranchBatchId,
+  getCrossBranchShortCode,
+  getCrossBranchTargetBranch,
   groupCrossBranchBatches,
   isMissingCrossBranchColumnError,
 } from '../../../utils/crossBranchRequest';
 import { printA4RequisitionDocument } from '../../../utils/crossBranchPrint';
 
-const MIN_SVL_STOCK_TO_REQUEST = 6; // สาง SVL <= 5 ชิ้น ห้ามเบิก ให้ไปเอาที่ DC แทน (ต้อง > 5 คือตั้งแต่ 6 ขึ้นไป)
+const MIN_SVL_STOCK_TO_REQUEST = 6; // สางปลายทาง <= 5 ชิ้น ห้ามเบิก ให้ไปเอาที่ DC แทน (ต้อง > 5 คือตั้งแต่ 6 ขึ้นไป)
 
-const QUICK_MESSAGES = [
-  'ຂໍເບີກຕາມໃບ RO ຈາກສາງ ສີວິໄລ',
+const getQuickMessages = (targetBranchName) => [
+  `ຂໍເບີກຕາມໃບ RO ຈາກສາງ ${targetBranchName}`,
   'ຂໍເບີກດ່ວນ ສິນຄ້າໜ້າຮ້ານຂາດ/ໃກ້ໝົດ',
   'ຝາກຈັດໃສ່ກ່ອງລໍຖ້າລົດຮອບບ່າຍ ຂອບໃຈ',
 ];
@@ -36,7 +38,7 @@ const CrossBranchRequestModal = ({
   inventoryData = [],
   orderCounts = {},
   sourceBranch = 'ໂພນຕ້ອງ',
-  targetBranch = CROSS_BRANCH_DEFAULT_TARGET,
+  targetBranch: targetBranchProp,
   currentUser,
   crossBranchRequests = [],
   initialTab = 'create',
@@ -45,6 +47,9 @@ const CrossBranchRequestModal = ({
   onRefreshRequests,
   onOpenInbox,
 }) => {
+  const targetBranch = targetBranchProp || getCrossBranchTargetBranch(sourceBranch) || CROSS_BRANCH_DEFAULT_TARGET;
+  const targetShort = getCrossBranchShortCode(targetBranch);
+  const QUICK_MESSAGES = useMemo(() => getQuickMessages(targetBranch), [targetBranch]);
   const toast = useToast();
   const [activeTab, setActiveTab] = useState(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
@@ -372,14 +377,14 @@ const CrossBranchRequestModal = ({
           ? 'ປະຕິເສດ'
           : r.svlState === 'accepted'
             ? 'ອະນຸມັດແລ້ວ'
-            : 'ລໍຖ້າ SVL';
+            : `ລໍຖ້າ ${targetShort}`;
         const storeLabel = r.storeState === 'received'
           ? 'ຮັບເຂົ້າສາຂາແລ້ວ'
           : r.storeState === 'not_received'
             ? 'ຍັງບໍ່ທັນຮັບເຂົ້າ'
             : r.storeState === 'rejected'
               ? '— (ປະຕິເສດ)'
-              : '— (ລໍຖ້າ SVL)';
+              : `— (ລໍຖ້າ ${targetShort})`;
         const storeActorTime = r.storeState === 'received'
           ? `${r.storeConfirmedBy} (${formatDateTime(r.storeConfirmedAt)})`
           : '-';
@@ -467,7 +472,7 @@ const CrossBranchRequestModal = ({
         </span>
         {item.status === 'rejected' ? (
           <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-300 font-black flex items-center gap-1 text-[11px]">
-            <Ban size={12} /> ສີວິໄລ ປະຕິເສດ
+            <Ban size={12} /> {item.target_branch_id || targetBranch} ປະຕິເສດ
           </span>
         ) : item.store_confirmed_at ? (
           <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-black text-[11px]">
@@ -475,11 +480,11 @@ const CrossBranchRequestModal = ({
           </span>
         ) : item.status === 'accepted' || item.status === 'approved' ? (
           <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 font-black text-[11px]">
-            ⚠️ SVL ອະນຸມັດ · ຍັງບໍ່ຮັບເຂົ້າສາຂາ
+            ⚠️ {getCrossBranchShortCode(item.target_branch_id || targetBranch)} ອະນຸມັດ · ຍັງບໍ່ຮັບເຂົ້າສາຂາ
           </span>
         ) : (
           <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-amber-600 font-black text-[11px]">
-            ⏳ ລໍຖ້າ ສີວິໄລ ອະນຸມັດ
+            ⏳ ລໍຖ້າ {item.target_branch_id || targetBranch} ອະນຸມັດ
           </span>
         )}
       </div>
@@ -582,7 +587,7 @@ const CrossBranchRequestModal = ({
     if (count === 0) {
       toast.info(
         skippedPending > 0
-          ? `ລາຍການທີ່ກົງເງື່ອນໄຂ (${skippedPending} ລາຍການ) ກຳລັງລໍຖ້າ ສີວິໄລ ອະນຸມັດຢູ່ແລ້ວ`
+          ? `ລາຍການທີ່ກົງເງື່ອນໄຂ (${skippedPending} ລາຍການ) ກຳລັງລໍຖ້າ ${targetBranch} ອະນຸມັດຢູ່ແລ້ວ`
           : 'ບໍ່ພົບລາຍການທີ່ກົງຕາມເງື່ອນໄຂ'
       );
     } else if (skippedPending > 0) {
@@ -798,7 +803,7 @@ const CrossBranchRequestModal = ({
               <Package size={16} />
               <span>ສ້າງຄຳຂໍໃໝ່</span>
               <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${activeTab === 'create' ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'}`}>
-                SVL ມີ {stats.availableAtSvl}
+                {targetShort} ມີ {stats.availableAtSvl}
               </span>
             </button>
 
@@ -880,7 +885,7 @@ const CrossBranchRequestModal = ({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-black shadow-sm transition-all active:scale-95"
                 >
                   <CheckCircle2 size={13} />
-                  <span>ສະເພາະ SVL ພໍຄົບ 100% ({stats.roFullAtSvl})</span>
+                  <span>ສະເພາະ {targetShort} ພໍຄົບ 100% ({stats.roFullAtSvl})</span>
                 </button>
                 <button
                   onClick={() => applyPreset('missing_svl')}
@@ -888,7 +893,7 @@ const CrossBranchRequestModal = ({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-black shadow-sm transition-all active:scale-95"
                 >
                   <AlertTriangle size={13} />
-                  <span>ສິນຄ້າ 0 ທີ່ SVL ມີ ({stats.missingReadyAtSvl})</span>
+                  <span>ສິນຄ້າ 0 ທີ່ {targetShort} ມີ ({stats.missingReadyAtSvl})</span>
                 </button>
                 {Object.keys(selectedMap).length > 0 && (
                   <button
@@ -907,7 +912,7 @@ const CrossBranchRequestModal = ({
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="ຄົ້ນຫາ Barcode, ຊື່ສິນຄ້າ, ໝວດໝູ່, ຫຼື ໂລເຄຊັ່ນ SVL..."
+                    placeholder={`ຄົ້ນຫາ Barcode, ຊື່ສິນຄ້າ, ໝວດໝູ່, ຫຼື ໂລເຄຊັ່ນ ${targetShort}...`}
                     className="w-full h-10 pl-10 pr-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                   />
                   {searchTerm && (
@@ -929,7 +934,7 @@ const CrossBranchRequestModal = ({
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
                     }`}
                   >
-                    ✓ ສະເພາະ SVL &gt; 5
+                    ✓ ສະເພາະ {targetShort} &gt; 5
                   </button>
                   <button
                     onClick={() => setOnlyWithRoOrder((v) => !v)}
@@ -1019,12 +1024,12 @@ const CrossBranchRequestModal = ({
                             )}
                             {bcStatus?.hasAcceptedUnconfirmed && (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                                🚚 SVL ອະນຸມັດແລ້ວ ({bcStatus.acceptedUnconfirmedQty})
+                                🚚 {targetShort} ອະນຸມັດແລ້ວ ({bcStatus.acceptedUnconfirmedQty})
                               </span>
                             )}
                           </div>
 
-                          {/* Sivilai Racks */}
+                          {/* Supplier Racks */}
                           {item.sivilayWhLocations.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mt-1.5">
                               {item.sivilayWhLocations.map((loc, idx) => (
@@ -1032,7 +1037,7 @@ const CrossBranchRequestModal = ({
                                   key={idx}
                                   className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[10px] font-mono font-bold text-amber-800 dark:text-amber-200"
                                 >
-                                  SVL Rack {loc.rack} · {loc.qty}
+                                  {targetShort} Rack {loc.rack} · {loc.qty}
                                 </span>
                               ))}
                             </div>
@@ -1064,7 +1069,7 @@ const CrossBranchRequestModal = ({
                             onClick={() => toggleItem(item)}
                             className="px-3 py-2 rounded-xl bg-violet-100 dark:bg-violet-950/60 border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 text-[11px] font-black whitespace-nowrap"
                           >
-                            🏢 SVL ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
+                            🏢 {targetShort} ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
                           </button>
                         )}
 
@@ -1263,7 +1268,7 @@ const CrossBranchRequestModal = ({
                       <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-600 dark:text-slate-300 font-bold">
                         <span>📦 {batch.items.length} ລາຍການ ({batch.totalQty} ຊິ້ນ)</span>
                         <span>👤 ຜູ້ຂໍ: {batch.request_by}</span>
-                        {batch.accepted_by && <span>✅ ຜູ້ຈັດການ (SVL): {batch.accepted_by}</span>}
+                        {batch.accepted_by && <span>✅ ຜູ້ຈັດການ ({getCrossBranchShortCode(batch.target_branch_id || targetBranch)}): {batch.accepted_by}</span>}
                       </div>
 
                       {batch.request_note && (
@@ -1366,8 +1371,8 @@ const CrossBranchRequestModal = ({
                   {[
                     { id: 'all', label: 'ທັງໝົດ', count: batches.length, activeCls: 'bg-slate-900 dark:bg-white text-white dark:text-slate-900' },
                     { id: 'received', label: '✅ ຮັບເຂົ້າສາຂາແລ້ວ', count: stats.receivedBatches, activeCls: 'bg-emerald-600 text-white' },
-                    { id: 'awaiting_receive', label: '🚚 SVL ຮັບແລ້ວ · ຍັງບໍ່ຮັບເຂົ້າສາຂາ', count: stats.readyToReceiveBatches, activeCls: 'bg-sky-600 text-white' },
-                    { id: 'pending', label: '⏳ ລໍຖ້າ SVL ອະນຸມັດ', count: stats.pendingBatches, activeCls: 'bg-amber-500 text-white' },
+                    { id: 'awaiting_receive', label: `🚚 ${targetShort} ຮັບແລ້ວ · ຍັງບໍ່ຮັບເຂົ້າສາຂາ`, count: stats.readyToReceiveBatches, activeCls: 'bg-sky-600 text-white' },
+                    { id: 'pending', label: `⏳ ລໍຖ້າ ${targetShort} ອະນຸມັດ`, count: stats.pendingBatches, activeCls: 'bg-amber-500 text-white' },
                     { id: 'rejected', label: '❌ ຖືກປະຕິເສດ', count: stats.rejectedBatches, activeCls: 'bg-rose-600 text-white' },
                   ].map((tabOpt) => (
                     <button
@@ -1578,7 +1583,7 @@ const CrossBranchRequestModal = ({
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 font-black text-[11px]">
-                                      ⏳ ລໍຖ້າ SVL
+                                      ⏳ ລໍຖ້າ {targetShort}
                                     </span>
                                   )}
                                 </td>
@@ -1603,7 +1608,7 @@ const CrossBranchRequestModal = ({
                                   ) : r.storeState === 'rejected' ? (
                                     <span className="text-[11px] font-bold text-rose-400">— ປະຕິເສດ</span>
                                   ) : (
-                                    <span className="text-[11px] font-bold text-slate-400">— ລໍຖ້າ SVL</span>
+                                    <span className="text-[11px] font-bold text-slate-400">— ລໍຖ້າ {targetShort}</span>
                                   )}
                                 </td>
                                 <td className="border border-slate-200 dark:border-slate-800 px-2.5 py-2 whitespace-nowrap text-[11px] font-semibold text-slate-700 dark:text-slate-300">

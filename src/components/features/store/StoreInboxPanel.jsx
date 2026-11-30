@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, CheckCircle, Package, ChevronDown, ChevronUp, RotateCw, Mail, Clock, MapPin, ArrowRight, ScanLine, Bell, Sparkles, Inbox, Search, Truck, MessageSquare, Printer } from 'lucide-react';
 import { supabase } from '../../../utils/supabaseClient';
 import { logStoreInventoryHistory } from '../../../utils/supabaseSync';
-import { CROSS_BRANCH_DEFAULT_TARGET, formatUserActor, isCrossBranchRequest, isMissingCrossBranchColumnError } from '../../../utils/crossBranchRequest';
+import { CROSS_BRANCH_DEFAULT_TARGET, formatUserActor, getCrossBranchTargetBranch, isCrossBranchRequest, isMissingCrossBranchColumnError } from '../../../utils/crossBranchRequest';
 import { printA4RequisitionDocument } from '../../../utils/crossBranchPrint';
 import { useToast } from '../../ui/ToastProvider';
 import confetti from 'canvas-confetti';
@@ -326,7 +326,7 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
             request_by: req.request_by,
             branch_id: req.branch_id,
             is_cross_branch: isCross,
-            target_branch_id: req.target_branch_id || (isCross ? CROSS_BRANCH_DEFAULT_TARGET : null),
+            target_branch_id: req.target_branch_id || (isCross ? getCrossBranchTargetBranch(req.branch_id) : null),
             request_note: req.request_note || '',
             reply_note: req.reply_note || '',
             accepted_by: req.accepted_by || '',
@@ -335,7 +335,7 @@ const StoreInboxPanel = ({ onClose, currentUser, activeBranch, onOpenQuickAdd })
         } else {
           if (isCross && !grouped[batchKey].is_cross_branch) {
             grouped[batchKey].is_cross_branch = true;
-            grouped[batchKey].target_branch_id = req.target_branch_id || CROSS_BRANCH_DEFAULT_TARGET;
+            grouped[batchKey].target_branch_id = req.target_branch_id || getCrossBranchTargetBranch(req.branch_id);
           }
           if (!grouped[batchKey].request_note && req.request_note) {
             grouped[batchKey].request_note = req.request_note;

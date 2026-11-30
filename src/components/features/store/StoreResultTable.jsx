@@ -20,6 +20,7 @@ import BarcodeScannerModal from '../../ui/BarcodeScannerModal';
 import LanguageWarningModal from '../../ui/LanguageWarningModal';
 import { CATEGORY_RACK_RULES, getRackSuggestions, BRANCH_RACK_RULES, getBranchCategories, resolveBranchId } from '../../../utils/rackUtils';
 import { isPhonthongStyleBranch } from '../../../utils/phonthongRackRules';
+import { getCrossBranchShortCode, getCrossBranchTargetBranch } from '../../../utils/crossBranchRequest';
 import barcodeNotCorrectSound from '../../../assets/Sound/Barcodenotcorrect.wav';
 import { useLowStock } from '../../../contexts/LowStockContext';
 import { buildImageUrl } from '../../../utils/productImageUtils';
@@ -34,10 +35,12 @@ import LocationInspector from '../inventory/LocationInspector';
 const StoreResultTable = ({
     results, allResults = [], locationFilter, onLocationFilterChange, masterData, rawFile, locationSheetName, filterStatus,
     onFilterChange, dbSource, onRefresh, onUpdateRowQty, currentUser, currentBranch, onAddNewProduct, refreshTrigger,
-    roCountsRefreshTrigger = 0, onOrderCountsSync, crossBranchStatusMap = {}
+    roCountsRefreshTrigger = 0, onOrderCountsSync, crossBranchStatusMap = {}, crossBranchTargetBranch
 }) => {
     const { t } = useLanguage();
     const isPhonthong = isPhonthongStyleBranch(currentBranch) || isPhonthongStyleBranch(locationSheetName);
+    const crossTargetName = crossBranchTargetBranch || getCrossBranchTargetBranch(currentBranch || locationSheetName);
+    const crossTargetShort = getCrossBranchShortCode(crossTargetName);
     const { success, error: showError } = useToast();
     const { updateLowStock } = useLowStock();
     const [currentPage, setCurrentPage] = useState(1);
@@ -1588,17 +1591,17 @@ const StoreResultTable = ({
                     };
 
                     if (template === 'ro-svl') {
-                        // --- RO SVL ORDER BILL: เอาเฉพาะสถานะ "ອາໂອ done" (สาง SVL มีพอสั่ง) ---
-                        const roSheet = workbook.addWorksheet('RO SVL Bill');
-                        addLogoToSheet(roSheet, 'ໃບບິນສັ່ງສິນຄ້າ RO ຈາກສາຂາ SVL (ສະເພາະສິນຄ້າທີ່ ອາໂອ done)');
+                        // --- RO ORDER BILL: เอาเฉพาะสถานะ "ອາໂອ done" (สางปลายทางมีพอสั่ง) ---
+                        const roSheet = workbook.addWorksheet(`RO ${crossTargetShort} Bill`);
+                        addLogoToSheet(roSheet, `ໃບບິນສັ່ງສິນຄ້າ RO ຈາກສາຂາ ${crossTargetName} (${crossTargetShort}) (ສະເພາະສິນຄ້າທີ່ ອາໂອ done)`);
 
                         const roHeaders = [
                             '#',
                             'ບາໂຄ້ດ (Barcode)',
                             'ຊື່ສິນຄ້າ (Product Name)',
                             'ຈຳນວນສັ່ງ (Order Qty)',
-                            'ໂລເຄຊັ່ນ ສາງ SVL (SVL Warehouse Rack)',
-                            'ຍອດສາງ SVL (SVL WH Qty)',
+                            `ໂລເຄຊັ່ນ ສາງ ${crossTargetShort} (${crossTargetShort} Warehouse Rack)`,
+                            `ຍອດສາງ ${crossTargetShort} (${crossTargetShort} WH Qty)`,
                             'ສະຖານະ RO (Status)'
                         ];
 
@@ -1669,7 +1672,7 @@ const StoreResultTable = ({
                             'ຊື່ສິນຄ້າ (Product Name)',
                             'ຈຳນວນສັ່ງ DC (Order Qty From DC)',
                             'ຍອດສັ່ງລວມ (Total Order)',
-                            'ສາງ SVL ມີ (SVL WH)',
+                            `ສາງ ${crossTargetShort} ມີ (${crossTargetShort} WH)`,
                             'ສະຖານະ (Status)'
                         ];
 
@@ -2049,10 +2052,10 @@ const StoreResultTable = ({
                                             </div>
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                    <p className="text-xs font-black text-indigo-950 dark:text-indigo-100 uppercase truncate">ອອກບິນ RO ຈາກສາຂາ SVL</p>
-                                                    <span className="text-[8px] px-1.5 py-0.5 rounded font-black bg-indigo-600 text-white shrink-0">SVL</span>
+                                                    <p className="text-xs font-black text-indigo-950 dark:text-indigo-100 uppercase truncate">ອອກບິນ RO ຈາກສາຂາ {crossTargetShort}</p>
+                                                    <span className="text-[8px] px-1.5 py-0.5 rounded font-black bg-indigo-600 text-white shrink-0">{crossTargetShort}</span>
                                                 </div>
-                                                <p className="text-[9px] font-bold text-indigo-600/80 dark:text-indigo-400/80 mt-0.5 truncate">ກອງສະເພາະສິນຄ້າທີ່ "ອາໂອ done" (ສາງ SVL ພໍສັ່ງ)</p>
+                                                <p className="text-[9px] font-bold text-indigo-600/80 dark:text-indigo-400/80 mt-0.5 truncate">ກອງສະເພາະສິນຄ້າທີ່ "ອາໂອ done" (ສາງ {crossTargetShort} ພໍສັ່ງ)</p>
                                             </div>
                                         </button>
 
@@ -2069,7 +2072,7 @@ const StoreResultTable = ({
                                                     <p className="text-xs font-black text-violet-950 dark:text-violet-100 uppercase truncate">ອອກບິນ RO ຈາກ DC</p>
                                                     <span className="text-[8px] px-1.5 py-0.5 rounded font-black bg-violet-600 text-white shrink-0">DC</span>
                                                 </div>
-                                                <p className="text-[9px] font-bold text-violet-600/80 dark:text-violet-400/80 mt-0.5 truncate">ກອງສະເພາະສິນຄ້າທີ່ "ຕ້ອງການ ອາໂອ DC" (ສາງ SVL ບໍ່ພໍ)</p>
+                                                <p className="text-[9px] font-bold text-violet-600/80 dark:text-violet-400/80 mt-0.5 truncate">ກອງສະເພາະສິນຄ້າທີ່ "ຕ້ອງການ ອາໂອ DC" (ສາງ {crossTargetShort} ບໍ່ພໍ)</p>
                                             </div>
                                         </button>
 
@@ -2221,16 +2224,16 @@ const StoreResultTable = ({
                                             </div>
                                         </div>
                                     </th>
-                                    {/* 🆕 สต็อกสาขา ສີວິໄລ (ສະເພາະສາຂາ ໂພນຕ້ອງ - ສະເພາະສາງ SVL) */}
+                                    {/* 🆕 สต็อกสาขาปลายทาง (ສະເພາະສາງ) */}
                                     {isPhonthong && (
                                         <th
                                             onClick={() => handleSort('sivilayWarehouseQty')}
                                             className="px-6 py-6 text-center text-xs font-black text-sky-600 dark:text-sky-300 uppercase tracking-wider border-b-2 border-slate-200 dark:border-slate-700 bg-sky-50/50 dark:bg-sky-950/20 cursor-pointer hover:bg-sky-100/50 dark:hover:bg-sky-900/30 transition-colors group/sivilayhead tracking-wider"
-                                            title="ຄລິກເພື່ອລຽງລຳດັບ: ຈຳນວນສາງ ສີວິໄລ"
+                                            title={`ຄລິກເພື່ອລຽງລຳດັບ: ຈຳນວນສາງ ${crossTargetName}`}
                                         >
                                             <div className="flex items-center justify-center gap-1.5">
                                                 <div className="flex flex-col items-center">
-                                                    <span>ຈຳນວນ ສີວິໄລ</span>
+                                                    <span>ຈຳນວນ {crossTargetName}</span>
                                                     <span className="text-[9px] text-sky-500/70 dark:text-sky-400/70 font-bold lowercase">(ສະເພາະສາງ)</span>
                                                 </div>
                                                 <div className={`transition-all duration-300 ${sortConfig.key === 'sivilayWarehouseQty' ? 'text-sky-500 scale-110' : 'text-sky-300 group-hover/sivilayhead:text-sky-500'}`}>
@@ -2268,11 +2271,11 @@ const StoreResultTable = ({
                                                 </div>
                                             </th>
 
-                                            {/* 3. ໂລເຄຊັ່ນ SVL (ສະເພາະສາງ) */}
+                                            {/* 3. ໂລເຄຊັ່ນ ສາງປາຍທາງ (ສະເພາະສາງ) */}
                                             <th className="px-5 py-6 text-center text-xs font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider border-b-2 border-slate-200 dark:border-slate-700 bg-indigo-50/30 dark:bg-indigo-950/20 min-w-[200px]">
                                                 <div className="flex flex-col items-center gap-0.5">
-                                                    <span>ໂລເຄຊັ່ນ SVL</span>
-                                                    <span className="text-[9px] text-indigo-500/80 font-bold lowercase">(ສະເພາະສາງ SVL)</span>
+                                                    <span>ໂລເຄຊັ່ນ {crossTargetShort}</span>
+                                                    <span className="text-[9px] text-indigo-500/80 font-bold lowercase">(ສະເພາະສາງ {crossTargetShort})</span>
                                                 </div>
                                             </th>
 
@@ -2280,7 +2283,7 @@ const StoreResultTable = ({
                                             <th className="px-6 py-6 text-center text-xs font-black text-violet-600 dark:text-violet-400 uppercase tracking-wider border-b-2 border-slate-200 dark:border-slate-700 bg-violet-50/30 dark:bg-violet-950/20">
                                                 <div className="flex flex-col items-center">
                                                     <span>ສັ່ງຈາກ DC</span>
-                                                    <span className="text-[9px] text-violet-500/80 font-bold lowercase">(Order - SVL)</span>
+                                                    <span className="text-[9px] text-violet-500/80 font-bold lowercase">(Order - {crossTargetShort})</span>
                                                 </div>
                                             </th>
 
@@ -2472,7 +2475,7 @@ const StoreResultTable = ({
                                                                     {row.sivilayWarehouseQty || 0}
                                                                 </span>
                                                                 <div className="text-[9px] font-black uppercase tracking-widest mt-1 opacity-80">
-                                                                    ສາງ SVL
+                                                                    ສາງ {crossTargetShort}
                                                                 </div>
                                                             </div>
                                                         </div>
@@ -2646,7 +2649,7 @@ const StoreResultTable = ({
                                                                     <div className="flex items-center justify-between text-[10px] font-bold text-amber-600 dark:text-amber-400 mb-1.5">
                                                                         <span className="flex items-center gap-1">
                                                                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                                                                            ສາງ SVL
+                                                                            ສາງ {crossTargetShort}
                                                                         </span>
                                                                         <span className="font-mono text-slate-700 dark:text-slate-200 font-extrabold text-[12px]">
                                                                             {Number(row.sivilayWarehouseQty || 0).toLocaleString()} <span className="text-[9px] font-normal text-slate-400">ອັນ</span>
@@ -2703,7 +2706,7 @@ const StoreResultTable = ({
                                                                             </span>
                                                                             {isSvlBelowMin && svlWhQty > 0 && (
                                                                                 <span className="text-[10px] font-black text-violet-600 dark:text-violet-300">
-                                                                                    SVL ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
+                                                                                    {crossTargetShort} ≤ 5 · ໄປເອົາຢູ່ DC ແທນ
                                                                                 </span>
                                                                             )}
                                                                         </div>
@@ -2741,14 +2744,14 @@ const StoreResultTable = ({
                                                                                 if (xb?.hasPending) {
                                                                                     return (
                                                                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-                                                                                            ⏳ ຂໍ SVL ແລ້ວ ({xb.pendingQty})
+                                                                                            ⏳ ຂໍ {crossTargetShort} ແລ້ວ ({xb.pendingQty})
                                                                                         </span>
                                                                                     );
                                                                                 }
                                                                                 if (xb?.hasAcceptedUnconfirmed) {
                                                                                     return (
                                                                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                                                                                            🚚 SVL ອະນຸມັດ ({xb.acceptedUnconfirmedQty})
+                                                                                            🚚 {crossTargetShort} ອະນຸມັດ ({xb.acceptedUnconfirmedQty})
                                                                                         </span>
                                                                                     );
                                                                                 }
@@ -2990,7 +2993,7 @@ const StoreResultTable = ({
                                             {isPhonthong && (
                                                 <div className="flex flex-col items-center py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/20 border border-sky-100 dark:border-sky-800/30">
                                                     <span className={`text-lg font-black leading-none ${(row.sivilayWarehouseQty || 0) > 0 ? 'text-sky-600 dark:text-sky-300' : 'text-slate-300 dark:text-slate-600'}`}>{row.sivilayWarehouseQty || 0}</span>
-                                                    <span className="text-[8px] font-black text-sky-500 uppercase tracking-wider mt-0.5">ສາງ SVL</span>
+                                                    <span className="text-[8px] font-black text-sky-500 uppercase tracking-wider mt-0.5">ສາງ {crossTargetShort}</span>
                                                 </div>
                                             )}
                                             {!isPhonthong && (
@@ -3350,7 +3353,7 @@ const StoreResultTable = ({
                             </div>
 
                             <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
-                                ເລືອກຮູບແບບການລ້າງຄ່າເພື່ອເລີ່ມຮອບສັ່ງໃໝ່ (ບໍ່ກະທົບສະຕັອກໜ້າຮ້ານ ແລະ ສາງ ສີວິໄລ):
+                                ເລືອກຮູບແບບການລ້າງຄ່າເພື່ອເລີ່ມຮອບສັ່ງໃໝ່ (ບໍ່ກະທົບສະຕັອກໜ້າຮ້ານ ແລະ ສາງ {crossTargetName}):
                             </p>
 
                             <div className="space-y-2.5">

@@ -310,7 +310,12 @@ const Navbar = ({
                         if (isCross) {
                             if (isHQ || !userBranch || newData.target_branch_id === userBranch) {
                                 isRelevant = true;
-                                if (newData.target_branch_id === 'ສີວິໄລ' || newData.branch_id === 'ໂພນຕ້ອງ') {
+                                if (
+                                    newData.target_branch_id === 'ສີວິໄລ' ||
+                                    newData.target_branch_id === 'ຕະຫຼາດລາວ' ||
+                                    newData.branch_id === 'ໂພນຕ້ອງ' ||
+                                    newData.branch_id === 'ດົງໂດກ'
+                                ) {
                                     selectedSoundType = 'cross_pt_to_svl';
                                 }
                                 queueCrossBranchAlert('inbound_request', newData);
