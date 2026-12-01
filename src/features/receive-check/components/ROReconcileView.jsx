@@ -5,7 +5,7 @@ import {
   Loader2, RefreshCw, Filter, Search, BarChart3, Building2, Calendar,
   ChevronLeft, ChevronRight, Download, FileSpreadsheet,
   ArrowRightLeft, RotateCcw, Check, X, Sparkles, History,
-  Lock, ShieldCheck, Delete, MoreVertical, Inbox
+  Lock, ShieldCheck, Delete, MoreVertical, Inbox, Trash2
 } from 'lucide-react';
 import joahLogo from '../../../assets/favicon-full-transparent.png';
 import { getProductImageFallbacks } from '../../../utils/productImageUtils';
@@ -17,6 +17,8 @@ import {
   transferUnassignedCountsToRO,
   rollbackROTransfer,
   getTransferHistory,
+  deleteExtraStockCountRows,
+  restoreMissingRowsFromHistory,
   normalizeRoDate
 } from '../services/reconcileService';
 
@@ -714,6 +716,12 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
   const [isPulling, setIsPulling] = useState(false);
   const [pullProgress, setPullProgress] = useState('');
 
+  // Delete Selected (Not in RO) States
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingExtra, setIsDeletingExtra] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState('');
+  const [lastDeletedSummary, setLastDeletedSummary] = useState(null);
+
   // PIN Protection Gate (PIN: 248) for Move Not in RO & Rollback / History
   const TRANSFER_ACCESS_PIN = '248';
   const [isPinUnlocked, setIsPinUnlocked] = useState(false);
@@ -728,6 +736,8 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
   useEffect(() => {
     setIsPinUnlocked(false);
     setIsActionsMenuOpen(false);
+    setSelectedExtraBarcodes(new Set());
+    setLastDeletedSummary(null);
   }, [ro?.id]);
 
   useEffect(() => {
@@ -868,6 +878,21 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
     [rowsToTransferPreview]
   );
 
+  const selectedExtraRows = useMemo(
+    () => extraRows.filter(r => selectedExtraBarcodes.has(r.barcode)),
+    [extraRows, selectedExtraBarcodes]
+  );
+
+  const selectedExtraTotalQty = useMemo(
+    () => selectedExtraRows.reduce((sum, r) => sum + (Number(r.countedQty) || 0), 0),
+    [selectedExtraRows]
+  );
+
+  const selectedExtraRecordCount = useMemo(
+    () => selectedExtraRows.reduce((sum, r) => sum + (Array.isArray(r.stockRecords) ? r.stockRecords.length : 0), 0),
+    [selectedExtraRows]
+  );
+
   const toggleSelectExtraBarcode = (barcode) => {
     setSelectedExtraBarcodes(prev => {
       const next = new Set(prev);
@@ -877,11 +902,29 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
     });
   };
 
-  const toggleSelectAllExtra = () => {
-    if (selectedExtraBarcodes.size === extraRows.length) {
+  const handleConfirmDeleteExtra = async () => {
+    if (selectedExtraRows.length === 0) return;
+    setIsDeletingExtra(true);
+    setDeleteProgress('ກຳລັງສຳຮອງຂໍ້ມູນ ແລະ ລຶບ...');
+    try {
+      const record = await deleteExtraStockCountRows({
+        rowsToDelete: selectedExtraRows,
+        sourceRo: ro,
+        sourceDate: date,
+        onProgress: setDeleteProgress,
+      });
+      setTransferHistory(getTransferHistory());
+      setLastDeletedSummary(record);
       setSelectedExtraBarcodes(new Set());
-    } else {
-      setSelectedExtraBarcodes(new Set(extraRows.map(r => r.barcode)));
+      setIsDeleteModalOpen(false);
+      await loadReconcile();
+      onTransferComplete?.();
+    } catch (err) {
+      console.error('Failed to delete selected extra items:', err);
+      alert('Failed to delete selected items: ' + (err.message || ''));
+    } finally {
+      setIsDeletingExtra(false);
+      setDeleteProgress('');
     }
   };
 
@@ -912,6 +955,28 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
     }
   };
 
+  const handleRestoreMissingFromHistory = async (transferId) => {
+    if (!transferId) return;
+    setRollingBackId(transferId);
+    setTransferProgress('ກຳລັງກວດສອບ ແລະ ດຶງຂໍ້ມູນທີ່ຖືກລຶບກັບຄືນ...');
+    try {
+      const res = await restoreMissingRowsFromHistory(transferId, setTransferProgress);
+      await loadReconcile();
+      onTransferComplete?.();
+      if (res.restoredCount === 0) {
+        alert(`ຂໍ້ມູນທັງໝົດ (${res.skippedExistingCount} ແຖວ) ຍັງຢູ່ໃນຖານຂໍ້ມູນຄົບຖ້ວນແລ້ວ`);
+      } else {
+        alert(`✅ ດຶງຂໍ້ມູນກັບຄືນສຳເລັດ! ກູ້ຄືນ ${res.restoredCount} ແຖວ (${res.totalQtyRestored.toLocaleString()} pcs)` + (res.skippedExistingCount > 0 ? ` (ຂ້າມ ${res.skippedExistingCount} ແຖວທີ່ມີຢູ່ແລ້ວ)` : ''));
+      }
+    } catch (err) {
+      console.error('Failed to restore missing rows:', err);
+      alert('Failed to restore missing rows: ' + (err.message || ''));
+    } finally {
+      setRollingBackId(null);
+      setTransferProgress('');
+    }
+  };
+
   const handleRollback = async (transferId) => {
     if (!transferId) return;
     setRollingBackId(transferId);
@@ -921,6 +986,9 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
       setTransferHistory(updated);
       if (lastCompletedTransfer?.transferId === transferId) {
         setLastCompletedTransfer(prev => prev ? { ...prev, rolledBack: true } : null);
+      }
+      if (lastDeletedSummary?.transferId === transferId) {
+        setLastDeletedSummary(prev => prev ? { ...prev, rolledBack: true } : null);
       }
       await loadReconcile();
       onTransferComplete?.();
@@ -1090,6 +1158,33 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
   const safePage = Math.min(currentPage, totalPages);
   const paginatedRows = filteredRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  const filteredExtraRows = useMemo(
+    () => filteredRows.filter(r => r.status === 'EXTRA'),
+    [filteredRows]
+  );
+
+  const allVisibleExtraSelected = useMemo(
+    () => filteredExtraRows.length > 0 && filteredExtraRows.every(r => selectedExtraBarcodes.has(r.barcode)),
+    [filteredExtraRows, selectedExtraBarcodes]
+  );
+
+  const toggleSelectAllExtra = () => {
+    const targetRows = filteredExtraRows.length > 0 ? filteredExtraRows : extraRows;
+    if (targetRows.length > 0 && targetRows.every(r => selectedExtraBarcodes.has(r.barcode))) {
+      setSelectedExtraBarcodes(prev => {
+        const next = new Set(prev);
+        targetRows.forEach(r => next.delete(r.barcode));
+        return next;
+      });
+    } else {
+      setSelectedExtraBarcodes(prev => {
+        const next = new Set(prev);
+        targetRows.forEach(r => next.add(r.barcode));
+        return next;
+      });
+    }
+  };
+
   if (!ro) return null;
 
   // ─── Render ─────────────────────────────────────────────────────────────
@@ -1195,6 +1290,27 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
                       </button>
                     )}
 
+                    {selectedExtraBarcodes.size > 0 && (
+                      <button
+                        type="button"
+                        disabled={isDeletingExtra}
+                        onClick={() => {
+                          setIsActionsMenuOpen(false);
+                          requestPinThen(() => setIsDeleteModalOpen(true), 'Delete Selected (Not in RO)');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Trash2 size={14} className="text-rose-500" />
+                          <span>Delete Selected (Not in RO)</span>
+                        </span>
+                        <span className="flex items-center gap-1.5 text-[11px] font-mono text-rose-500 font-black">
+                          {selectedExtraBarcodes.size} sel
+                          {!isPinUnlocked && <Lock size={11} />}
+                        </span>
+                      </button>
+                    )}
+
                     {transferHistory.length > 0 && (
                       <button
                         type="button"
@@ -1276,6 +1392,42 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
             <button
               onClick={() => setLastCompletedTransfer(null)}
               className="p-1.5 rounded-lg text-purple-400 hover:text-purple-700 hover:bg-purple-100 transition cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Delete Success + Instant Rollback Banner */}
+      {lastDeletedSummary && !lastDeletedSummary.rolledBack && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 animate-in fade-in">
+          <div className="flex items-start sm:items-center gap-2.5 text-xs text-rose-900">
+            <Trash2 size={16} className="text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong className="font-black">ລຶບລາຍການສຳເລັດ!</strong> ລຶບອອກ{' '}
+              <strong className="font-mono">{lastDeletedSummary.deletedSkuCount ?? lastDeletedSummary.skuCount} SKUs ({lastDeletedSummary.totalQty.toLocaleString()} pcs)</strong>{' '}
+              ({lastDeletedSummary.deletedRecordCount} ແຖວໃນຖານຂໍ້ມູນ) — ສາມາດກົດ Rollback ກູ້ຄືນໄດ້
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => requestPinThen(() => handleRollback(lastDeletedSummary.transferId), 'Restore Deleted Items')}
+              disabled={rollingBackId === lastDeletedSummary.transferId}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              {rollingBackId === lastDeletedSummary.transferId ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <RotateCcw size={13} />
+              )}
+              <span>Instant Rollback (ກູ້ຄືນ)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastDeletedSummary(null)}
+              className="p-1.5 rounded-lg text-rose-400 hover:text-rose-700 hover:bg-rose-100 transition cursor-pointer"
             >
               <X size={14} />
             </button>
@@ -1392,6 +1544,49 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
         </div>
       )}
 
+      {/* Bulk Selection Action Bar for (Not in RO) */}
+      {!isLoading && statusFilter === 'EXTRA' && selectedExtraBarcodes.size > 0 && (
+        <div className="p-3 rounded-2xl bg-purple-50 border border-purple-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 animate-in fade-in">
+          <div className="flex items-center gap-2 text-xs text-purple-900">
+            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-purple-600 text-white font-black font-mono text-[11px]">
+              {selectedExtraBarcodes.size} SKUs
+            </span>
+            <span className="font-bold">
+              ເລືອກແລ້ວ <strong className="font-mono">{selectedExtraTotalQty.toLocaleString()}</strong> pcs
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedExtraBarcodes(new Set())}
+              className="text-[11px] font-bold text-purple-600 hover:text-purple-800 underline cursor-pointer ml-1"
+            >
+              ລ້າງການເລືອກ
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isTransferring || isDeletingExtra}
+              onClick={() => requestPinThen(() => openTransferModal('selected'), 'Move Not in RO')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              <ArrowRightLeft size={13} />
+              <span>ຍ້າຍໄປ RO ອື່ນ ({selectedExtraBarcodes.size})</span>
+              {!isPinUnlocked && <Lock size={11} />}
+            </button>
+            <button
+              type="button"
+              disabled={isDeletingExtra || isTransferring}
+              onClick={() => requestPinThen(() => setIsDeleteModalOpen(true), 'Delete Selected (Not in RO)')}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              {isDeletingExtra ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              <span>ລຶບທີ່ເລືອກ ({selectedExtraBarcodes.size})</span>
+              {!isPinUnlocked && <Lock size={11} />}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Table */}
       {!isLoading && filteredRows.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
@@ -1402,10 +1597,10 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       type="checkbox"
-                      checked={extraRows.length > 0 && selectedExtraBarcodes.size === extraRows.length}
+                      checked={allVisibleExtraSelected}
                       onChange={toggleSelectAllExtra}
                       className="w-4 h-4 rounded accent-purple-600 cursor-pointer"
-                      title="Select all"
+                      title="Select all visible items"
                     />
                   </th>
                 )}
@@ -1819,19 +2014,40 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
                     }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-mono text-[10px] font-black">
                           {new Date(item.createdAt).toLocaleString('en-US')}
                         </span>
+                        {item.actionType === 'delete_extra' && (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                            🗑️ Deleted (Not in RO)
+                          </span>
+                        )}
                         <span className="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-black">
                           {item.skuCount} SKUs ({item.totalQty.toLocaleString()} pcs)
                         </span>
                       </div>
 
                       {item.rolledBack ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-200 text-slate-600 text-xs font-black">
-                          <Check size={13} /> Rolled Back
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-200 text-slate-600 text-xs font-black">
+                            <Check size={13} /> Rolled Back
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreMissingFromHistory(item.transferId)}
+                            disabled={rollingBackId !== null}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
+                            title="ດຶງລາຍການທີ່ຖືກລຶບອອກຈາກຖານຂໍ້ມູນກັບຄືນ"
+                          >
+                            {rollingBackId === item.transferId ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <RotateCcw size={12} />
+                            )}
+                            <span>ດຶງກັບຄືນ</span>
+                          </button>
+                        </div>
                       ) : (
                         <button
                           onClick={() => handleRollback(item.transferId)}
@@ -2251,6 +2467,95 @@ export default function ROReconcileView({ ro, roList = [], onTransferComplete })
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ─── Delete Selected (Not in RO) Confirmation Modal ──────────────── */}
+      {isDeleteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl border border-rose-100 w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 border-b border-rose-100 bg-gradient-to-r from-rose-50 to-red-50 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h4 className="font-black text-slate-800 text-sm">ຢືນຢັນລຶບລາຍການ (Not in RO)</h4>
+                  <p className="text-[11px] text-emerald-600 font-bold flex items-center gap-1">
+                    <RotateCcw size={11} /> 100% Rollback Supported (ສາມາດກູ້ຄືນໄດ້ໃນ History)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingExtra}
+                onClick={() => setIsDeleteModalOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-white transition cursor-pointer disabled:opacity-40"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-100">
+                  <div className="text-[10px] font-bold text-rose-500 uppercase">SKUs</div>
+                  <div className="text-xl font-black font-mono text-rose-700">{selectedExtraRows.length}</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-100">
+                  <div className="text-[10px] font-bold text-amber-600 uppercase">Total Qty</div>
+                  <div className="text-xl font-black font-mono text-amber-700">{selectedExtraTotalQty.toLocaleString()}</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase">DB Rows</div>
+                  <div className="text-xl font-black font-mono text-slate-700">{selectedExtraRecordCount}</div>
+                </div>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto rounded-2xl border border-slate-100 divide-y divide-slate-100">
+                {selectedExtraRows.slice(0, 50).map((r) => (
+                  <div key={r.barcode} className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-mono font-black text-slate-700">{r.barcode}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{r.productName || '—'}</div>
+                    </div>
+                    <span className="font-mono font-black text-rose-600 shrink-0">×{r.countedQty}</span>
+                  </div>
+                ))}
+                {selectedExtraRows.length > 50 && (
+                  <div className="px-3.5 py-2 text-center text-[11px] font-bold text-slate-400">
+                    +{selectedExtraRows.length - 50} ລາຍການເພີ່ມເຕີມ...
+                  </div>
+                )}
+              </div>
+
+              {deleteProgress && (
+                <div className="flex items-center gap-2 text-xs font-bold text-rose-600 bg-rose-50 px-3 py-2 rounded-xl">
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>{deleteProgress}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeletingExtra}
+                  onClick={() => setIsDeleteModalOpen(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                >
+                  ຍົກເລີກ
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingExtra || selectedExtraRows.length === 0}
+                  onClick={handleConfirmDeleteExtra}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+                >
+                  {isDeletingExtra ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  <span>ຢືນຢັນລຶບ {selectedExtraRows.length} ລາຍການ</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

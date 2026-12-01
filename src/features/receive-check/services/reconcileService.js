@@ -26,6 +26,13 @@ export function normalizeRoDate(rawDate) {
 }
 
 /**
+ * Escape SQL LIKE/ILIKE wildcards (%, _, \) so RO references containing underscores match literally.
+ */
+function escapeIlikeLiteral(str) {
+  return String(str || '').replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
  * Fetch stock count data from stock_count_lak8 for a specific branch, date, and optional RO reference.
  * @param {string} branch       - e.g. 'PSN', 'VX', 'LAK8'
  * @param {string} date         - ISO date string 'YYYY-MM-DD'
@@ -49,7 +56,7 @@ export async function fetchStockCountForBranchDate(branch, date, roReference = n
       .eq('count_date', date);
 
     if (roReference && roReference.trim() !== '') {
-      query = query.ilike('ro_reference', roReference.trim());
+      query = query.ilike('ro_reference', escapeIlikeLiteral(roReference.trim()));
     }
 
     const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
@@ -214,6 +221,22 @@ async function executeStockCountTransfer({
 
   if (!targetBranch || !targetDate || !targetRoRef) {
     throw new Error('Incomplete target RO information (Branch / Date / RO Reference)');
+  }
+
+  // Guard: prevent silent no-op transfer when source and target RO share identical (branch, date, full_reference)
+  const srcBranchNorm = String(sourceMeta?.sourceBranch || '').trim().toLowerCase();
+  const srcDateNorm = normalizeRoDate(sourceMeta?.sourceDate || '');
+  const srcRefNorm = String(sourceMeta?.sourceFullRef || '').trim().toLowerCase();
+  if (
+    srcBranchNorm &&
+    srcRefNorm &&
+    srcBranchNorm === targetBranch.toLowerCase() &&
+    srcDateNorm === targetDate &&
+    srcRefNorm === targetRoRef.toLowerCase()
+  ) {
+    throw new Error(
+      `ບໍ່ສາມາດຍ້າຍໄດ້: ບິນຕົ້ນທາງ ແລະ ບິນປາຍທາງມີ full_reference ຊ້ຳກັນ (${targetRoRef}) — ກະລຸນາແກ້ໄຂ full_reference ຂອງບິນໃຫ້ແຕກຕ່າງກັນກ່ອນ`
+    );
   }
 
   onProgress?.('Checking existing items in target RO...');
@@ -473,10 +496,37 @@ export async function rollbackROTransfer(transferId, onProgress) {
   const history = getTransferHistory();
   const entry = history.find(h => h.transferId === transferId);
   if (!entry) throw new Error('Transfer history record not found');
-  if (entry.rolledBack) throw new Error('This transfer has already been rolled back');
+  if (entry.rolledBack) throw new Error('This action has already been rolled back');
 
-  const directOps = entry.operations.filter(op => op.type === 'direct_move');
-  const mergedOps = entry.operations.filter(op => op.type === 'merged');
+  const CHUNK_SIZE = 100;
+
+  // Handle rollback of deleted (Not in RO) stock_count_lak8 rows
+  if (entry.actionType === 'delete_extra') {
+    const recordsToRestore = Array.isArray(entry.deletedRecords) ? entry.deletedRecords : [];
+    if (recordsToRestore.length === 0) {
+      throw new Error('No snapshot records available to restore');
+    }
+
+    for (let i = 0; i < recordsToRestore.length; i += CHUNK_SIZE) {
+      const chunk = recordsToRestore.slice(i, i + CHUNK_SIZE);
+      onProgress?.(`Restoring deleted records (${Math.min(i + CHUNK_SIZE, recordsToRestore.length)}/${recordsToRestore.length})...`);
+      const { error } = await supabase
+        .from('stock_count_lak8')
+        .upsert(chunk, { onConflict: 'id' });
+      if (error) throw error;
+    }
+
+    const updatedHistory = history.map(h =>
+      h.transferId === transferId
+        ? { ...h, rolledBack: true, rolledBackAt: new Date().toISOString() }
+        : h
+    );
+    saveTransferHistory(updatedHistory);
+    return updatedHistory;
+  }
+
+  const directOps = (entry.operations || []).filter(op => op.type === 'direct_move');
+  const mergedOps = (entry.operations || []).filter(op => op.type === 'merged');
 
   // 1. Group direct_move ops by (fromBranch, fromDate, fromRoRef) and batch restore
   const groups = new Map();
@@ -493,7 +543,6 @@ export async function rollbackROTransfer(transferId, onProgress) {
     groups.get(key).ids.push(op.id);
   }
 
-  const CHUNK_SIZE = 100;
   for (const grp of groups.values()) {
     for (let i = 0; i < grp.ids.length; i += CHUNK_SIZE) {
       const idChunk = grp.ids.slice(i, i + CHUNK_SIZE);
@@ -555,4 +604,183 @@ export async function rollbackROTransfer(transferId, onProgress) {
   saveTransferHistory(updatedHistory);
 
   return updatedHistory;
+}
+
+/**
+ * Delete selected reconciliation rows' underlying records from stock_count_lak8,
+ * saving a full rollback snapshot in localStorage so deleted rows can be restored 100%.
+ * @param {Array} rowsToDelete - reconciliation rows (each having stockRecords: [{ id, qty, ... }])
+ * @param {Object} [sourceRo]
+ * @param {string} [sourceDate]
+ * @param {Function} [onProgress]
+ */
+export async function deleteExtraStockCountRows({ rowsToDelete = [], sourceRo, sourceDate, onProgress } = {}) {
+  if (!Array.isArray(rowsToDelete) || rowsToDelete.length === 0) {
+    throw new Error('No items selected to delete');
+  }
+
+  const idSet = new Set();
+  const fallbackRecordMap = new Map();
+  let totalQty = 0;
+  for (const row of rowsToDelete) {
+    totalQty += Number(row.countedQty) || 0;
+    const records = Array.isArray(row.stockRecords) ? row.stockRecords : [];
+    for (const rec of records) {
+      if (rec?.id !== undefined && rec?.id !== null) {
+        idSet.add(rec.id);
+        fallbackRecordMap.set(rec.id, rec);
+      }
+    }
+  }
+
+  const allIds = Array.from(idSet);
+  if (allIds.length === 0) {
+    throw new Error('No matching stock_count_lak8 record IDs found to delete');
+  }
+
+  // 1. Fetch full rows from stock_count_lak8 BEFORE deleting so rollback is 100% lossless
+  const CHUNK_SIZE = 100;
+  const fullSnapshotRecords = [];
+  for (let i = 0; i < allIds.length; i += CHUNK_SIZE) {
+    const chunk = allIds.slice(i, i + CHUNK_SIZE);
+    onProgress?.(`Backing up records for rollback (${Math.min(i + CHUNK_SIZE, allIds.length)}/${allIds.length})...`);
+    const { data, error } = await supabase
+      .from('stock_count_lak8')
+      .select('*')
+      .in('id', chunk);
+
+    if (error) throw error;
+    if (data && data.length > 0) {
+      fullSnapshotRecords.push(...data);
+    }
+  }
+
+  const snapshotRecords = fullSnapshotRecords.length > 0
+    ? fullSnapshotRecords
+    : allIds.map(id => fallbackRecordMap.get(id)).filter(Boolean);
+
+  // 2. Delete in chunks of 100
+  for (let i = 0; i < allIds.length; i += CHUNK_SIZE) {
+    const chunk = allIds.slice(i, i + CHUNK_SIZE);
+    onProgress?.(`Deleting records (${Math.min(i + CHUNK_SIZE, allIds.length)}/${allIds.length})...`);
+    const { error } = await supabase
+      .from('stock_count_lak8')
+      .delete()
+      .in('id', chunk);
+
+    if (error) throw error;
+  }
+
+  // 3. Persist rollback snapshot in shared history
+  const record = {
+    transferId: `DEL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    actionType: 'delete_extra',
+    createdAt: new Date().toISOString(),
+    sourceRoId: sourceRo?.id || null,
+    sourceRoNumber: sourceRo?.roNumber || sourceRo?.fullReference || 'Unknown RO',
+    sourceBranch: sourceRo?.storeCode || snapshotRecords[0]?.branch || '',
+    sourceDate: sourceDate || snapshotRecords[0]?.count_date || '',
+    targetRoId: null,
+    targetRoNumber: 'Deleted (stock_count_lak8)',
+    targetBranch: '',
+    targetDate: '',
+    skuCount: rowsToDelete.length,
+    deletedSkuCount: rowsToDelete.length,
+    deletedRecordCount: allIds.length,
+    totalQty,
+    sampleBarcodes: rowsToDelete.slice(0, 6).map(r => r.barcode),
+    operations: [],
+    deletedRecords: snapshotRecords,
+    rolledBack: false,
+  };
+
+  const history = getTransferHistory();
+  history.unshift(record);
+  saveTransferHistory(history);
+
+  return record;
+}
+
+/**
+ * Emergency recovery: re-insert any missing rows from a history entry (even if already rolledBack)
+ * back into stock_count_lak8 without duplicating rows that still exist.
+ */
+export async function restoreMissingRowsFromHistory(transferId, onProgress) {
+  const history = getTransferHistory();
+  const entry = history.find(h => h.transferId === transferId);
+  if (!entry) throw new Error('History record not found');
+
+  const now = new Date().toISOString();
+  const candidates = [];
+
+  if (entry.actionType === 'delete_extra' && Array.isArray(entry.deletedRecords)) {
+    for (const rec of entry.deletedRecords) {
+      if (!rec?.barcode) continue;
+      candidates.push({ ...rec, updated_at: now });
+    }
+  } else if (Array.isArray(entry.operations)) {
+    for (const op of entry.operations) {
+      if (op.type === 'direct_move' && op.barcode) {
+        candidates.push({
+          ...(op.id !== undefined && op.id !== null ? { id: op.id } : {}),
+          barcode: op.barcode,
+          qty: Number(op.qty) || 0,
+          branch: op.fromBranch || entry.sourceBranch,
+          count_date: op.fromDate || entry.sourceDate,
+          ro_reference: op.fromRoRef ?? null,
+          brand: 'joah',
+          created_by: 'Restored (History)',
+          updated_at: now,
+        });
+      } else if (op.type === 'merged' && op.deletedRecord?.barcode) {
+        candidates.push({
+          ...op.deletedRecord,
+          updated_at: now,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('No recoverable item details found in this history entry');
+  }
+
+  // Check which IDs already exist in stock_count_lak8 so we don't duplicate
+  const CHUNK_SIZE = 100;
+  const candidateIds = candidates.map(c => c.id).filter(id => id !== undefined && id !== null);
+  const existingIds = new Set();
+
+  for (let i = 0; i < candidateIds.length; i += CHUNK_SIZE) {
+    const chunk = candidateIds.slice(i, i + CHUNK_SIZE);
+    onProgress?.(`Checking existing records (${Math.min(i + CHUNK_SIZE, candidateIds.length)}/${candidateIds.length})...`);
+    const { data, error } = await supabase
+      .from('stock_count_lak8')
+      .select('id')
+      .in('id', chunk);
+    if (error) throw error;
+    (data || []).forEach(r => existingIds.add(r.id));
+  }
+
+  const missingRows = candidates.filter(c => c.id === undefined || c.id === null || !existingIds.has(c.id));
+  if (missingRows.length === 0) {
+    return { restoredCount: 0, skippedExistingCount: candidates.length, totalQtyRestored: 0 };
+  }
+
+  let totalQtyRestored = 0;
+  for (let i = 0; i < missingRows.length; i += CHUNK_SIZE) {
+    const chunk = missingRows.slice(i, i + CHUNK_SIZE);
+    onProgress?.(`Restoring missing records (${Math.min(i + CHUNK_SIZE, missingRows.length)}/${missingRows.length})...`);
+    const hasIds = chunk.every(r => r.id !== undefined && r.id !== null);
+    const { error } = hasIds
+      ? await supabase.from('stock_count_lak8').upsert(chunk, { onConflict: 'id' })
+      : await supabase.from('stock_count_lak8').insert(chunk);
+    if (error) throw error;
+    chunk.forEach(r => { totalQtyRestored += Number(r.qty) || 0; });
+  }
+
+  return {
+    restoredCount: missingRows.length,
+    skippedExistingCount: candidates.length - missingRows.length,
+    totalQtyRestored,
+  };
 }
