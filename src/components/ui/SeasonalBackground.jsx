@@ -2,12 +2,14 @@ import React from 'react';
 import halloweenBg from '../../assets/BackGroundIM/halloween_bg_01.webp';
 import sakuraBg from '../../assets/BackGroundIM/sakura.webp';
 import winterBg from '../../assets/BackGroundIM/winter_2d_bg_02.webp';
+import christmasBg from '../../assets/BackGroundIM/christmas_bg_chibi_01.webp';
 import { getActiveTheme } from './RainParticles';
 
 /**
  * SeasonalBackground — Dynamic Seasonal Background (Image-based)
  *
- * - ❄️ Winter: winter_bg_01.webp (Nov – Dec)
+ * - 🎄 Christmas: christmas_bg_01.webp (Dec)
+ * - ❄️ Winter: winter_2d_bg_02.webp (Nov)
  * - 🎃 Halloween: halloween_bg_01.webp (Oct)
  * - 🌸 Sakura: sakura.webp (Mar – May)
  * - 🧊 Cubes / Default: no seasonal background image
@@ -25,8 +27,12 @@ const SeasonalBackground = ({ className = '', theme = 'night' }) => {
     let isSakura = false;
     let isHalloween = false;
     let isWinter = false;
+    let isChristmas = false;
 
-    if (activeSeason === 'winter') {
+    if (activeSeason === 'christmas') {
+        bgImage = christmasBg;
+        isChristmas = true;
+    } else if (activeSeason === 'winter') {
         bgImage = winterBg;
         isWinter = true;
     } else if (activeSeason === 'halloween') {
@@ -63,7 +69,11 @@ const SeasonalBackground = ({ className = '', theme = 'night' }) => {
                         ? isNight
                             ? 'radial-gradient(ellipse 70% 60% at 50% 50%, transparent 25%, rgba(40,10,25,0.40) 100%)'
                             : 'radial-gradient(ellipse 70% 60% at 50% 50%, transparent 35%, rgba(255,240,245,0.25) 100%)'
-                        : isWinter
+                        : isChristmas
+                            ? isNight
+                                ? 'radial-gradient(ellipse 74% 64% at 50% 50%, transparent 36%, rgba(4,10,28,0.34) 100%)'
+                                : 'radial-gradient(ellipse 74% 64% at 50% 50%, transparent 40%, rgba(4,10,28,0.14) 100%)'
+                            : isWinter
                             ? isNight
                                 ? 'radial-gradient(ellipse 72% 62% at 50% 50%, transparent 35%, rgba(2,8,28,0.32) 100%)'
                                 : 'radial-gradient(ellipse 72% 62% at 50% 50%, transparent 38%, rgba(2,8,28,0.15) 100%)'
@@ -80,9 +90,11 @@ const SeasonalBackground = ({ className = '', theme = 'night' }) => {
                     height: '18%',
                     background: isSakura
                         ? 'linear-gradient(to top, rgba(20,5,15,0.45) 0%, transparent 100%)'
-                        : isWinter
-                            ? 'linear-gradient(to top, rgba(3,10,30,0.48) 0%, transparent 100%)'
-                            : 'linear-gradient(to top, rgba(5,2,20,0.55) 0%, transparent 100%)',
+                        : isChristmas
+                            ? 'linear-gradient(to top, rgba(4,10,28,0.42) 0%, transparent 100%)'
+                            : isWinter
+                                ? 'linear-gradient(to top, rgba(3,10,30,0.48) 0%, transparent 100%)'
+                                : 'linear-gradient(to top, rgba(5,2,20,0.55) 0%, transparent 100%)',
                 }}
             />
 
@@ -93,9 +105,11 @@ const SeasonalBackground = ({ className = '', theme = 'night' }) => {
                     height: '8%',
                     background: isSakura
                         ? 'linear-gradient(to bottom, rgba(20,5,15,0.25) 0%, transparent 100%)'
-                        : isWinter
-                            ? 'linear-gradient(to bottom, rgba(3,10,30,0.28) 0%, transparent 100%)'
-                            : 'linear-gradient(to bottom, rgba(5,2,20,0.35) 0%, transparent 100%)',
+                        : isChristmas
+                            ? 'linear-gradient(to bottom, rgba(4,10,28,0.28) 0%, transparent 100%)'
+                            : isWinter
+                                ? 'linear-gradient(to bottom, rgba(3,10,30,0.28) 0%, transparent 100%)'
+                                : 'linear-gradient(to bottom, rgba(5,2,20,0.35) 0%, transparent 100%)',
                 }}
             />
         </div>

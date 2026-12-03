@@ -28,9 +28,13 @@ import { fetchKm8Weather, subscribeWeather } from '../../utils/weatherService';
 
 const SEASONS = [
 
-    // Early Winter / Frost & Starry Night : 1 Nov → 31 Dec (every year)
+    // Merry Christmas Cozy : 1 Dec → 31 Dec (every year)
 
-    { theme: 'winter', month: 10, day: 1, endMonth: 11, endDay: 32 },
+    { theme: 'christmas', month: 11, day: 1, endMonth: 11, endDay: 32 },
+
+    // Early Winter / Frost & Starry Night : 1 Nov → 1 Dec (every year)
+
+    { theme: 'winter', month: 10, day: 1, endMonth: 11, endDay: 1 },
 
     // Halloween  : 1 Oct → 1 Nov (every year)
 
@@ -118,6 +122,8 @@ export const getActiveTheme = () => {
 
         }
 
+        if (manual === 'christmas') return 'christmas';
+
         if (manual === 'winter') return 'winter';
 
         if (manual === 'sakura') return 'sakura';
@@ -139,6 +145,8 @@ export const isHalloweenSeason = () => getActiveTheme() === 'halloween';
 export const isSakuraSeason = () => getActiveTheme() === 'sakura';
 
 export const isWinterSeason = () => getActiveTheme() === 'winter';
+
+export const isChristmasSeason = () => getActiveTheme() === 'christmas';
 
 // Developer / User manual theme switch helper
 
@@ -526,13 +534,23 @@ const SmartWeatherParticles = ({ className = '' }) => {
         };
     }, []);
 
-    // ✨ Early Winter Starlight & Warm Lantern Mote Generator
+    // ✨ Early Winter & Christmas Starlight / Warm Lantern Mote Generator
     const createStarlight = useCallback((w, h, randomY = true) => {
-        // 70% icy aurora cyan/blue, 30% warm amber lantern glow (matching winter_bg_01.webp)
-        const isWarm = Math.random() > 0.7;
-        const rgb = isWarm
-            ? [251, 191, 36]  // Warm Lantern Gold (#fbbf24)
-            : (Math.random() > 0.5 ? [56, 189, 248] : [165, 243, 252]); // Aurora Cyan
+        const isXmas = getActiveTheme() === 'christmas';
+        let rgb;
+        if (isXmas) {
+            const roll = Math.random();
+            if (roll < 0.55) rgb = [251, 191, 36];      // Warm Christmas Gold (#fbbf24)
+            else if (roll < 0.78) rgb = [254, 240, 138]; // Soft Candlelight Cream
+            else if (roll < 0.90) rgb = [251, 113, 133]; // Festive Crimson Glow
+            else rgb = [165, 243, 252];                  // Crisp Frost Sparkle
+        } else {
+            // 70% icy aurora cyan/blue, 30% warm amber lantern glow (matching winter_bg_01.webp)
+            const isWarm = Math.random() > 0.7;
+            rgb = isWarm
+                ? [251, 191, 36]  // Warm Lantern Gold (#fbbf24)
+                : (Math.random() > 0.5 ? [56, 189, 248] : [165, 243, 252]); // Aurora Cyan
+        }
         return {
             x: Math.random() * w,
             y: randomY ? Math.random() * h : h + 15,
@@ -654,9 +672,28 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
             const rect = canvas.getBoundingClientRect();
 
-            mouseRef.current.x = e.clientX - rect.left;
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+            mouseRef.current.x = mx;
+            mouseRef.current.y = my;
 
-            mouseRef.current.y = e.clientY - rect.top;
+            // ✨ Magical Christmas golden stardust cursor trail (capped for 60fps)
+            if (getActiveTheme() === 'christmas' && ghostEmojisRef.current.length < 36 && Math.random() < 0.45) {
+                const trailGlyphs = ['✦', '✧', '✨', '•'];
+                ghostEmojisRef.current.push({
+                    x: mx + (Math.random() - 0.5) * 10,
+                    y: my + (Math.random() - 0.5) * 10,
+                    emoji: trailGlyphs[Math.floor(Math.random() * trailGlyphs.length)],
+                    size: 9 + Math.random() * 8,
+                    vx: (Math.random() - 0.5) * 0.7,
+                    vy: -0.4 - Math.random() * 0.7,
+                    rotation: (Math.random() - 0.5) * 0.4,
+                    spin: (Math.random() - 0.5) * 0.04,
+                    life: 0.9,
+                    decay: 0.032 + Math.random() * 0.015,
+                    color: Math.random() > 0.3 ? '#fde68a' : '#fb7185',
+                });
+            }
 
         };
 
@@ -670,7 +707,7 @@ const SmartWeatherParticles = ({ className = '' }) => {
             if (weatherData.isRaining) return;
             const activeTheme = getActiveTheme();
 
-            if (activeTheme === 'winter') {
+            if (activeTheme === 'winter' || activeTheme === 'christmas') {
                 const rect = canvas.getBoundingClientRect();
                 const px = event.clientX - rect.left;
                 const py = event.clientY - rect.top;
@@ -690,11 +727,13 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
                 if (hitFlake) {
                     hitFlake.boostSpin = 0.22;
-                    const winterEmojis = ['❄️', '✨', '⛄', '🦉', '💙', '🌟', '🧣'];
+                    const tapEmojis = activeTheme === 'christmas'
+                        ? ['🎄', '🎅', '❄️', '✨', '🎁', '⭐', '🦌', '🔔']
+                        : ['❄️', '✨', '⛄', '🦉', '💙', '🌟', '🧣'];
                     ghostEmojisRef.current.push({
                         x: hitFlake.x,
                         y: hitFlake.y - hitFlake.size,
-                        emoji: winterEmojis[Math.floor(Math.random() * winterEmojis.length)],
+                        emoji: tapEmojis[Math.floor(Math.random() * tapEmojis.length)],
                         size: 16 + Math.random() * 10,
                         vx: (Math.random() - 0.5) * 1.1,
                         vy: -1.2 - Math.random() * 1.0,
@@ -1608,10 +1647,10 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
                 });
 
-            } else if (currentTheme === 'winter') {
+            } else if (currentTheme === 'winter' || currentTheme === 'christmas') {
 
                 // ==========================================
-                // ❄️ MODE 3.5: EARLY WINTER FROST & STARLIGHT
+                // ❄️🎄 MODE 3.5: EARLY WINTER & MERRY CHRISTMAS SNOW + WARM SPARKLES
                 // ==========================================
 
                 // 1. Twinkling Aurora & Warm Lantern Glow Motes
@@ -1700,6 +1739,7 @@ const SmartWeatherParticles = ({ className = '' }) => {
                     ctx.translate(emoji.x, emoji.y);
                     ctx.rotate(emoji.rotation);
                     ctx.font = `${emoji.size}px sans-serif`;
+                    if (emoji.color) ctx.fillStyle = emoji.color;
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(emoji.emoji, 0, 0);

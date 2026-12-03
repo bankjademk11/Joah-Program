@@ -47,6 +47,7 @@ import RainParticles, { getActiveTheme } from './components/ui/RainParticles';
 import SakuraCanopy from './components/ui/SakuraCanopy';
 import HalloweenCanopy from './components/ui/HalloweenCanopy';
 import WinterCanopy from './components/ui/WinterCanopy';
+import ChristmasCanopy from './components/ui/ChristmasCanopy';
 import SeasonalBackground from './components/ui/SeasonalBackground';
 import LoadingOverlay from './components/ui/LoadingOverlay';
 import ReloadPrompt from './components/ui/ReloadPrompt';
@@ -1078,6 +1079,7 @@ function AppContent() {
             <HalloweenCanopy />
             <SakuraCanopy />
             <WinterCanopy />
+            <ChristmasCanopy />
           </div>
         )}
 
@@ -1143,27 +1145,32 @@ function AppContent() {
                         <Sparkles size={14} className="animate-pulse" />
                         <span className="text-[10px] font-black uppercase tracking-widest">Inventory Excellence</span>
                       </div>
-                      {/* 🎃 Seasonal Theme Toggle Badge */}
+                      {/* 🎄 Seasonal Theme Toggle Badge */}
                       {(() => {
                         const theme = getActiveTheme();
+                        const isChristmas = theme === 'christmas';
                         const isWinter = theme === 'winter';
                         const isHalloween = theme === 'halloween';
                         const isSakura = theme === 'sakura';
                         return (
                           <button
                             onClick={() => {
-                              const next = isWinter ? 'sakura' : isSakura ? 'halloween' : isHalloween ? 'cubes' : 'winter';
+                              const next = isChristmas ? 'winter' : isWinter ? 'sakura' : isSakura ? 'halloween' : isHalloween ? 'cubes' : 'christmas';
                               window.__setParticleTheme(next);
                             }}
-                            title="คลิกเพื่อสลับธีม: Early Winter / Sakura / Halloween / Cubes"
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-sm ${isWinter ? 'bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-400/30 hover:bg-sky-500/20 shadow-sky-500/10' : isHalloween
-                              ? 'bg-purple-500/10 text-purple-600 dark:text-purple-300 border-purple-500/30 hover:bg-purple-500/20 shadow-purple-500/10'
-                              : isSakura
-                                ? 'bg-pink-500/10 text-pink-600 dark:text-pink-300 border-pink-500/30 hover:bg-pink-500/20 shadow-pink-500/10'
-                                : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30 hover:bg-slate-500/20'
+                            title="คลิกเพื่อสลับธีม: Merry Christmas / Early Winter / Sakura / Halloween / Cubes"
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-sm ${isChristmas
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-amber-300 border-rose-400/40 hover:bg-rose-500/25 shadow-rose-500/15'
+                              : isWinter
+                                ? 'bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-400/30 hover:bg-sky-500/20 shadow-sky-500/10'
+                                : isHalloween
+                                  ? 'bg-purple-500/10 text-purple-600 dark:text-purple-300 border-purple-500/30 hover:bg-purple-500/20 shadow-purple-500/10'
+                                  : isSakura
+                                    ? 'bg-pink-500/10 text-pink-600 dark:text-pink-300 border-pink-500/30 hover:bg-pink-500/20 shadow-pink-500/10'
+                                    : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30 hover:bg-slate-500/20'
                               }`}
                           >
-                            <span>{isWinter ? '❄️ Early Winter' : isHalloween ? '🎃 Kawaii Halloween' : isSakura ? '🌸 Sakura Blossom' : '🧊 Rubik Cubes'}</span>
+                            <span>{isChristmas ? '🎄 Merry Christmas' : isWinter ? '❄️ Early Winter' : isHalloween ? '🎃 Kawaii Halloween' : isSakura ? '🌸 Sakura Blossom' : '🧊 Rubik Cubes'}</span>
                             <span className="text-[8px] opacity-75 border border-current rounded px-1 font-mono">ປ່ຽນທີມ</span>
                           </button>
                         );

@@ -13,6 +13,7 @@ import {
     isCrossBranchRequest,
     isMissingCrossBranchColumnError,
 } from '../../utils/crossBranchRequest';
+import { isChristmasSeason } from '../ui/RainParticles';
 
 const STORE_STEPS = ['store-inventory-mockup', 'store-request', 'store-request-by-rack'];
 
@@ -406,6 +407,18 @@ const Navbar = ({
                         <div className="relative z-10 flex items-center gap-2.5 sm:gap-6 bg-white dark:bg-slate-950 rounded-[1.15rem] sm:rounded-[1.6rem] px-2.5 sm:px-6 py-1.5 sm:py-3">
                             {/* Logo Image */}
                             <div className="relative">
+                                {isChristmasSeason() && (
+                                    <svg
+                                        viewBox="0 0 48 36"
+                                        className="absolute -top-2.5 -left-2 sm:-top-3 sm:-left-2.5 w-7 h-5 sm:w-9 sm:h-7 lg:w-11 lg:h-8 pointer-events-none z-20 -rotate-12 drop-shadow-[0_2px_4px_rgba(0,0,0,0.4)]"
+                                        aria-hidden="true"
+                                    >
+                                        <path d="M 8 24 C 12 8 28 3 40 12 C 33 13 30 18 33 24 Z" fill="#e11d48" />
+                                        <path d="M 11 21 C 15 11 26 7 35 12" fill="none" stroke="#fb7185" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
+                                        <rect x="5" y="21" width="31" height="7" rx="3.5" fill="#f8fafc" />
+                                        <circle cx="41" cy="13" r="4.2" fill="#f8fafc" />
+                                    </svg>
+                                )}
                                 <div className="w-9 h-9 sm:w-14 sm:h-14 lg:w-20 lg:h-20 rounded-xl sm:rounded-2xl overflow-hidden bg-white dark:bg-slate-800 transition-all duration-500">
                                     <img
                                         src={joahLogo}
