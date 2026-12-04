@@ -1127,7 +1127,7 @@ function AppContent() {
         {/* Main Content */}
         <main className="flex-1 flex flex-col px-4 md:px-8 py-8 items-center justify-center relative z-10">
           {step === 'upload' && (
-            <div className="max-w-7xl w-full animate-fade-in-up flex flex-col items-center relative">
+            <div className={`max-w-7xl w-full animate-fade-in-up flex flex-col items-center relative ${getActiveTheme() === 'christmas' ? 'xmas-festive-home' : ''}`}>
               <div className="relative w-full" style={{ zIndex: 1 }}>
 
                 {/* Header Layout: Clock (Left) - Title (Center) - Empty (Right) */}
@@ -1135,7 +1135,9 @@ function AppContent() {
 
                   {/* 🕒 Big Digital Clock (Desktop Only) */}
                   <div className="hidden lg:flex w-[280px] justify-start shrink-0 transform -translate-x-[10%]">
-                    <BigDigitalClock onNavigateWeather={() => setStep('weather')} />
+                    <div className="xmas-snow-card rounded-[2rem]">
+                      <BigDigitalClock onNavigateWeather={() => setStep('weather')} />
+                    </div>
                   </div>
 
                   {/* 🏷️ Main Title (Centered) */}
@@ -1175,6 +1177,25 @@ function AppContent() {
                           </button>
                         );
                       })()}
+                      {/* ⏳ Christmas / New Year Countdown Pill */}
+                      {getActiveTheme() === 'christmas' && (() => {
+                        const now = new Date();
+                        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                        const xmasDay = new Date(now.getFullYear(), 11, 25);
+                        const newYearDay = new Date(now.getFullYear() + 1, 0, 1);
+                        const daysToXmas = Math.round((xmasDay - today) / 86400000);
+                        const daysToNY = Math.round((newYearDay - today) / 86400000);
+                        const label = daysToXmas > 0
+                          ? `⏳ ອີກ ${daysToXmas} ມື້ຮອດ Christmas`
+                          : daysToXmas === 0
+                            ? '🎅 Merry Christmas! 🎁'
+                            : `🎆 ອີກ ${daysToNY} ມື້ຮອດປີໃໝ່`;
+                        return (
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-200 border border-amber-400/35 backdrop-blur-sm shadow-sm">
+                            <span>{label}</span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <h1 className="text-4xl md:text-6xl font-black text-slate-900 dark:text-white tracking-tight leading-[1.1] mb-6">
                       {t('home.title')} <br /><span className="text-joah-orange">{t('home.subtitle')}</span>
@@ -1182,6 +1203,11 @@ function AppContent() {
                     <p className="text-base md:text-lg text-slate-500 dark:text-slate-400 font-medium leading-relaxed">
                       {t('home.description')}
                     </p>
+                    {getActiveTheme() === 'christmas' && (
+                      <p className="mt-2.5 text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-200/90 tracking-wide">
+                        ✨ Warm Wishes for December · ຂໍໃຫ້ທີມງານ JOAH ມີຄວາມສຸກ ແລະ ໂຊກດີໃນເທດສະການຄຣິສມາສ 🎄
+                      </p>
+                    )}
 
                     {/* Admin Toggle Button (Only for HQ role) */}
                     {isAdmin && (
