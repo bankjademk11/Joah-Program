@@ -11,13 +11,33 @@ import {
   Camera,
   Sparkles,
   Award,
+  Users,
 } from 'lucide-react';
 import ITOpIcon from '../../assets/Icons_AppJoah/it_oparationIcon.webp';
 import VisualLensCardImg from '../../assets/Icons_AppJoah/VisualLensSearch_card_image.webp';
 import imgManagerEval from '../../assets/Icons_AppJoah/manager_evaluation_retail_lao.webp';
 import ManagerVoteSummaryModal from './ManagerVoteSummaryModal';
+import EmployeeManagerModal from './EmployeeManagerModal';
 
 const IT_SERVICES = [
+  {
+    id: 'employee-manager',
+    title: 'ຈັດການບັນຊີພະນັກງານ (Employee Account Manager)',
+    category: 'EVALUATION & HR',
+    badge: 'ACCOUNT & HR',
+    badgeColor: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800',
+    icon: Users,
+    iconColor: 'text-cyan-600 dark:text-cyan-400',
+    iconBg: 'bg-cyan-100 dark:bg-cyan-950/60',
+    desc: 'ຈັດການຂໍ້ມູນພະນັກງານໃນຕາຕະລາງ employees ຄົບວົງຈອນ: ສະໝັກໄອດີໃໝ່, ແກ້ໄຂຊື່/ສິດ/ແຜນກ, ຍ້າຍສາຂາ (ລາຍຄົນ ຫຼື ແບບກຸ່ມ), ປ່ຽນລະຫັດຜ່ານ ແລະ ລຶບບັນຊີພະນັກງານ.',
+    metrics: [
+      { label: 'Target', val: 'employees' },
+      { label: 'Actions', val: 'CRUD + Pass' },
+      { label: 'Transfer', val: 'Single / Bulk' }
+    ],
+    tags: ['Employee ID', 'Reset Password', 'Branch Transfer', 'Register', 'Delete Account'],
+    isReady: true
+  },
   {
     id: 'manager-vote-summary',
     title: 'ສະຫຼຸບຜົນໂຫວດ Manager & ລາຍລະອຽດຜູ້ໂຫວດ (GM / HQ)',
@@ -116,6 +136,7 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [showManagerVoteSummary, setShowManagerVoteSummary] = useState(false);
+  const [showEmployeeManager, setShowEmployeeManager] = useState(false);
 
   const isHQ = user?.role === 'HQ';
   const categories = ['ALL', 'EVALUATION & HR', 'DATA AUDIT', 'MONITORING', 'DATA MANAGEMENT', 'AI & SEARCH'];
@@ -134,6 +155,10 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   });
 
   const handleLaunch = (toolId) => {
+    if (toolId === 'employee-manager') {
+      setShowEmployeeManager(true);
+      return;
+    }
     if (toolId === 'manager-vote-summary') {
       setShowManagerVoteSummary(true);
       return;
@@ -144,7 +169,7 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   };
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans flex flex-col">
+    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-lao flex flex-col">
       {/* Top Header */}
       <header className="px-8 py-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-sm">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
@@ -322,6 +347,13 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
       <ManagerVoteSummaryModal
         isOpen={showManagerVoteSummary}
         onClose={() => setShowManagerVoteSummary(false)}
+      />
+
+      {/* Employee Account Manager Modal */}
+      <EmployeeManagerModal
+        isOpen={showEmployeeManager}
+        onClose={() => setShowEmployeeManager(false)}
+        currentUser={user}
       />
     </div>
   );
