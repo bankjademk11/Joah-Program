@@ -20,7 +20,8 @@ export const allBranches = [
   { tag: 'PTX', name: 'PTX (ປະຕູໄຊ)' },
   { tag: 'JMPT', name: 'JMPT (ໂພນຕ້ອງ)' },
   { tag: 'JmartDD', name: 'ດົງໂດກ (JmartDD)' },
-  { tag: 'SV', name: 'SV (ສົມຫວັງ)' }
+  { tag: 'SV', name: 'SV (ສົມຫວັງ)' },
+  { tag: 'ຫົວຂົວ', name: 'ຫົວຂົວ' }
 ];
 
 export const metadata = {

@@ -1,13 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ArrowLeft, Shield, Layers, UploadCloud, RefreshCw, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Shield, Layers, UploadCloud, RefreshCw, Loader2, Trash2, History } from 'lucide-react';
 import { getROOverallStatus, parseOrderStatus, composeOrderStatus } from '../utils/receiveStatus';
 import ReceivingSummary from '../components/ReceivingSummary';
 import ROList from '../components/ROList';
 import RODetail from '../components/RODetail';
 import ImportROModal from '../components/ImportROModal';
+import ImportHistoryModal from '../components/ImportHistoryModal';
 import {
   fetchAllReceiveOrders,
   insertReceiveOrder,
+  reimportReceiveOrderItems,
+  logReceiveOrderImportHistory,
   updateReceiveOrderItem,
   updateReceiveOrderStatus,
   deleteReceiveOrder,
@@ -19,7 +22,7 @@ import gardenBg from '../../../assets/BackGroundIM/website-background-light-blue
 import dcStoreCardImg from '../../../assets/Icons_AppJoah/dc-store-card.webp';
 import elephantLoadingGif from '../../../assets/elephant_loading_web.gif';
 
-export default function ReceiveCheckV0({ onBack }) {
+export default function ReceiveCheckV0({ onBack, currentUser }) {
   const [currentView, setCurrentView] = useState('list');
   const [selectedRoId, setSelectedRoId] = useState(null);
 
@@ -30,8 +33,22 @@ export default function ReceiveCheckV0({ onBack }) {
   const [errorNotice, setErrorNotice] = useState('');
 
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [reimportTargetRo, setReimportTargetRo] = useState(null);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [historyFilterRo, setHistoryFilterRo] = useState(null);
   const [isImporting, setIsImporting] = useState(false);
   const [importingMsg, setImportingMsg] = useState('');
+
+  const actorLabel = useMemo(() => {
+    if (currentUser?.name) {
+      return currentUser.id ? `${currentUser.name} (${currentUser.id})` : currentUser.name;
+    }
+    try {
+      const saved = localStorage.getItem('joah_employee_name');
+      if (saved) return saved;
+    } catch (_) {}
+    return 'Staff';
+  }, [currentUser]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
@@ -94,7 +111,7 @@ export default function ReceiveCheckV0({ onBack }) {
     };
   }, []);
 
-  const handleImportSuccess = async (newRO) => {
+  const handleImportSuccess = async (newRO, importMeta = null) => {
     setIsImporting(true);
     setImportingMsg('Saving RO to database...');
     try {
@@ -106,6 +123,26 @@ export default function ReceiveCheckV0({ onBack }) {
         createdAt: inserted?.created_at || new Date().toISOString(),
         items: inserted?.insertedItems?.length ? inserted.insertedItems : newRO.items
       };
+      // Log forensic import history (file, sheet, column mapping, staff actor)
+      if (importMeta) {
+        await logReceiveOrderImportHistory({
+          receiveOrderId: realId,
+          actionType: 'IMPORT',
+          roNumber: newRO.roNumber,
+          fullReference: newRO.fullReference,
+          storeCode: newRO.storeCode,
+          deliveryDate: newRO.deliveryDate,
+          fileName: importMeta.fileName,
+          sheetName: importMeta.sheetName,
+          headerRowIndex: importMeta.headerRowIndex,
+          rawHeaders: importMeta.rawHeaders,
+          columnMapping: importMeta.columnMapping,
+          sampleRows: importMeta.sampleRows,
+          totalItems: insertedRoObj.items.length,
+          totalRoQty: insertedRoObj.totalRoQty,
+          importedBy: actorLabel,
+        });
+      }
       setRoList(prev => [insertedRoObj, ...prev]);
       setSelectedRoId(realId);
       setCurrentView('detail');
@@ -120,6 +157,65 @@ export default function ReceiveCheckV0({ onBack }) {
       setIsImporting(false);
       setImportingMsg('');
     }
+  };
+
+  // Re-import ONLY line items of an existing RO (header, title, store, date, status & stock counts remain untouched)
+  const handleReimportSuccess = async (targetRo, repairedItems, importMeta = null) => {
+    if (!targetRo?.id) return;
+    setIsImporting(true);
+    setImportingMsg('ກຳລັງແກ້ໄຂຂໍ້ມູນລາຍການສິນຄ້າໃນບິນເດີມ...');
+    try {
+      const res = await reimportReceiveOrderItems(targetRo.id, repairedItems);
+
+      if (importMeta) {
+        await logReceiveOrderImportHistory({
+          receiveOrderId: targetRo.id,
+          actionType: 'REIMPORT',
+          roNumber: targetRo.roNumber,
+          fullReference: targetRo.fullReference,
+          storeCode: targetRo.storeCode,
+          deliveryDate: targetRo.deliveryDate,
+          fileName: importMeta.fileName,
+          sheetName: importMeta.sheetName,
+          headerRowIndex: importMeta.headerRowIndex,
+          rawHeaders: importMeta.rawHeaders,
+          columnMapping: importMeta.columnMapping,
+          sampleRows: importMeta.sampleRows,
+          totalItems: res.totalItems,
+          totalRoQty: res.totalRoQty,
+          prevTotalItems: res.prevTotalItems,
+          prevTotalRoQty: res.prevTotalRoQty,
+          importedBy: actorLabel,
+        });
+      }
+
+      // Refresh from DB so live stock counts & totals are 100% synced
+      await loadOrdersFromDb(false);
+      alert(
+        `✅ ແກ້ໄຂຂໍ້ມູນ (Re-import) ສຳເລັດ!\nບິນ: ${targetRo.roNumber || targetRo.fullReference}\nເດີມ: ${res.prevTotalItems} SKUs (${res.prevTotalRoQty.toLocaleString()} pcs) → ໃໝ່: ${res.totalItems} SKUs (${res.totalRoQty.toLocaleString()} pcs)`
+      );
+    } catch (err) {
+      console.error('Re-import failed:', err);
+      alert('❌ ແກ້ໄຂຂໍ້ມູນບໍ່ສຳເລັດ (ຂໍ້ມູນເດີມຍັງຄົງປອດໄພ): ' + (err.message || ''));
+      throw err;
+    } finally {
+      setIsImporting(false);
+      setImportingMsg('');
+    }
+  };
+
+  const openReimportForRo = (roOrId) => {
+    const target = typeof roOrId === 'string'
+      ? roList.find((r) => r.id === roOrId)
+      : roOrId;
+    if (!target) return;
+    setReimportTargetRo(target);
+    setIsImportModalOpen(true);
+  };
+
+  const openHistoryForRo = (ro = null) => {
+    setHistoryFilterRo(ro);
+    setIsHistoryModalOpen(true);
   };
 
   // Handle updating item received quantity in DB
@@ -504,9 +600,21 @@ export default function ReceiveCheckV0({ onBack }) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
-                    onClick={() => setIsImportModalOpen(true)}
+                    onClick={() => openHistoryForRo(null)}
+                    className="px-4 py-3 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-sm"
+                    title="ເບິ່ງປະຫວັດການ Import Excel ແລະ ລຳດັບຄໍລຳ"
+                  >
+                    <History size={17} className="text-indigo-600" />
+                    <span>Import History</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setReimportTargetRo(null);
+                      setIsImportModalOpen(true);
+                    }}
                     className="px-5 py-3 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white rounded-xl text-sm font-black flex items-center gap-2 shadow-lg shadow-indigo-200 transition-all cursor-pointer active:scale-95"
                   >
                     <UploadCloud size={18} />
@@ -545,7 +653,12 @@ export default function ReceiveCheckV0({ onBack }) {
               dateFilter={dateFilter}
               onDateFilterChange={setDateFilter}
               availableDates={availableDates}
-              onOpenImport={() => setIsImportModalOpen(true)}
+              onOpenImport={() => {
+                setReimportTargetRo(null);
+                setIsImportModalOpen(true);
+              }}
+              onReimportRO={openReimportForRo}
+              onViewImportHistory={openHistoryForRo}
               onDeleteRO={handleDeleteRO}
               onToggleROStatus={handleToggleROStatus}
               onToggleOdooValidated={handleToggleOdooValidated}
@@ -570,6 +683,8 @@ export default function ReceiveCheckV0({ onBack }) {
             onUpdateReceived={(itemId, qty) => handleUpdateItemReceived(activeRO.id, itemId, qty)}
             onUpdateRemark={(itemId, remark) => handleUpdateItemRemark(activeRO.id, itemId, remark)}
             onRefreshOrders={() => loadOrdersFromDb(false)}
+            onReimportRO={() => openReimportForRo(activeRO)}
+            onViewImportHistory={() => openHistoryForRo(activeRO)}
           />
         ) : (
           <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-12 text-center border border-blue-50 shadow-lg space-y-4">
@@ -585,11 +700,28 @@ export default function ReceiveCheckV0({ onBack }) {
         )}
       </div>
 
-      {/* IMPORT EXCEL MODAL */}
+      {/* IMPORT / RE-IMPORT EXCEL MODAL */}
       <ImportROModal
         isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
+        onClose={() => {
+          setIsImportModalOpen(false);
+          setReimportTargetRo(null);
+        }}
+        mode={reimportTargetRo ? 'reimport' : 'import'}
+        targetRo={reimportTargetRo}
         onImportSuccess={handleImportSuccess}
+        onReimportSuccess={handleReimportSuccess}
+      />
+
+      {/* IMPORT HISTORY AUDIT MODAL */}
+      <ImportHistoryModal
+        isOpen={isHistoryModalOpen}
+        onClose={() => {
+          setIsHistoryModalOpen(false);
+          setHistoryFilterRo(null);
+        }}
+        filterRo={historyFilterRo}
+        onOpenReimport={openReimportForRo}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Filter, Calendar, Building2, ArrowRight, Package, UploadCloud, Trash2, RefreshCw, MoreHorizontal, CheckCircle2, RotateCcw, BadgeCheck, XCircle } from 'lucide-react';
+import { Search, Filter, Calendar, Building2, ArrowRight, Package, UploadCloud, Trash2, RefreshCw, MoreHorizontal, CheckCircle2, RotateCcw, BadgeCheck, XCircle, History } from 'lucide-react';
 import StatusBadge from './StatusBadge';
 import { parseOrderStatus } from '../utils/receiveStatus';
 
@@ -17,6 +17,8 @@ export default function ROList({
   availableDates = [],
   onSelectRO,
   onOpenImport,
+  onReimportRO,
+  onViewImportHistory,
   onDeleteRO,
   onToggleROStatus,
   onToggleOdooValidated,
@@ -324,6 +326,30 @@ export default function ROList({
                         <span>Check Order</span>
                         <ArrowRight size={14} />
                       </button>
+                      {onReimportRO && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onReimportRO(ro);
+                          }}
+                          className="p-1.5 rounded-xl bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white transition shadow-xs cursor-pointer"
+                          title="Re-import (ແກ້ໄຂສະເພາະຂໍ້ມູນສິນຄ້າ ບໍ່ແກ້ຊື່ບິນ)"
+                        >
+                          <RefreshCw size={14} />
+                        </button>
+                      )}
+                      {onViewImportHistory && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onViewImportHistory(ro);
+                          }}
+                          className="p-1.5 rounded-xl bg-slate-100 text-slate-500 hover:bg-indigo-600 hover:text-white transition shadow-xs cursor-pointer"
+                          title="ເບິ່ງປະຫວັດ Import / ລຳດັບຄໍລຳຂອງບິນນີ້"
+                        >
+                          <History size={14} />
+                        </button>
+                      )}
                       {onDeleteRO && (
                         <button
                           onClick={(e) => {

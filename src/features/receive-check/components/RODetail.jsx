@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ArrowLeft, Calendar, Building2, Barcode, CheckCircle2, BarChart3, List, RefreshCw, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Calendar, Building2, Barcode, CheckCircle2, BarChart3, List, RefreshCw, Loader2, X, History } from 'lucide-react';
 import StatusBadge from './StatusBadge';
 import { getReceiveItemStatus } from '../utils/receiveStatus';
 import ROReconcileView from './ROReconcileView';
@@ -12,7 +12,9 @@ export default function RODetail({
   onBack,
   onUpdateReceived,
   onUpdateRemark,
-  onRefreshOrders
+  onRefreshOrders,
+  onReimportRO,
+  onViewImportHistory
 }) {
   const [activeTab, setActiveTab] = useState('items'); // Default to 'items' tab now that it shows live counts!
   const [stockCounts, setStockCounts] = useState([]);
@@ -170,8 +172,30 @@ export default function RODetail({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge status={overallStatus} label={overallLabel} size="md" />
+            {onReimportRO && (
+              <button
+                type="button"
+                onClick={onReimportRO}
+                className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-500 text-amber-700 hover:text-white rounded-xl text-xs font-black flex items-center gap-1.5 border border-amber-200 transition-all cursor-pointer active:scale-95 shadow-xs"
+                title="Re-import ແກ້ໄຂສະເພາະຂໍ້ມູນສິນຄ້າ (ຊື່ບິນ ແລະ ຫົວຂໍ້ເດີມບໍ່ປ່ຽນ)"
+              >
+                <RefreshCw size={14} />
+                <span>Re-import</span>
+              </button>
+            )}
+            {onViewImportHistory && (
+              <button
+                type="button"
+                onClick={onViewImportHistory}
+                className="px-3.5 py-2.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 rounded-xl text-xs font-black flex items-center gap-1.5 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs"
+                title="ເບິ່ງປະຫວັດການ Import ແລະ ລຳດັບຄໍລຳຂອງບິນນີ້"
+              >
+                <History size={14} />
+                <span>Import History</span>
+              </button>
+            )}
             <button
               onClick={onBack}
               className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-black flex items-center gap-2 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-sm"

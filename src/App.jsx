@@ -2299,7 +2299,7 @@ function AppContent() {
 
           {step === 'receive-check-v0' && (
             <div className="fixed inset-0 z-[9999] bg-[#F8F9FD] flex flex-col animate-fade-in overflow-y-auto">
-              <ReceiveCheckV0 onBack={() => setStep('upload')} />
+              <ReceiveCheckV0 onBack={() => setStep('upload')} currentUser={user} />
             </div>
           )}
 

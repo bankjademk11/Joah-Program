@@ -356,3 +356,242 @@ export async function clearAllReceiveOrders() {
   }
 }
 
+function parseImportHistoryFromNotes(notesValue) {
+  if (!notesValue) return { wrapper: {}, list: [] };
+  if (typeof notesValue === 'object') {
+    const list = Array.isArray(notesValue.import_history) ? notesValue.import_history : [];
+    return { wrapper: notesValue, list };
+  }
+  const str = String(notesValue).trim();
+  if (!str) return { wrapper: {}, list: [] };
+  try {
+    const parsed = JSON.parse(str);
+    if (parsed && typeof parsed === 'object') {
+      const list = Array.isArray(parsed.import_history) ? parsed.import_history : [];
+      return { wrapper: parsed, list };
+    }
+  } catch {
+    // Preserve any legacy plain-text note under user_note
+    return { wrapper: { user_note: str }, list: [] };
+  }
+  return { wrapper: {}, list: [] };
+}
+
+/**
+ * Safely replace ONLY the line items (receive_order_items) of an existing RO bill.
+ * NEVER modifies ro_number, so_number, full_reference, store_code, delivery_date, status, or stock_count_lak8.
+ * Preserves previously saved received_qty and remark per barcode when the barcode still exists.
+ */
+export async function reimportReceiveOrderItems(orderId, newItemsData) {
+  if (!orderId) throw new Error('Missing receive order ID');
+  if (!Array.isArray(newItemsData) || newItemsData.length === 0) {
+    throw new Error('New Excel data has no valid items');
+  }
+
+  // 1. Backup existing items of this RO before modifying (for rollback safety + preserving received_qty/remark)
+  const { data: existingItems, error: fetchErr } = await supabase
+    .from('receive_order_items')
+    .select('id, receive_order_id, location, barcode, actual_barcode, product_name, ro_qty, received_qty, remark, unit')
+    .eq('receive_order_id', orderId);
+
+  if (fetchErr) throw fetchErr;
+
+  const existingByBarcode = new Map();
+  for (const row of existingItems || []) {
+    const bc = String(row.barcode || '').trim();
+    if (bc && !existingByBarcode.has(bc)) {
+      existingByBarcode.set(bc, row);
+    }
+  }
+
+  const prevTotalItems = (existingItems || []).length;
+  const prevTotalRoQty = (existingItems || []).reduce((sum, it) => sum + (Number(it.ro_qty) || 0), 0);
+
+  const itemsToInsert = newItemsData.map((item) => {
+    const bc = String(item.barcode || '').trim();
+    const prev = existingByBarcode.get(bc);
+    return {
+      receive_order_id: orderId,
+      location: item.location || '',
+      barcode: bc || 'NO_BARCODE',
+      actual_barcode: item.actualBarcode || bc || 'NO_BARCODE',
+      product_name: item.productName || 'Unknown Product',
+      ro_qty: Number(item.roQty) || 0,
+      received_qty: prev && prev.received_qty !== null && prev.received_qty !== undefined ? prev.received_qty : null,
+      remark: prev?.remark || item.remark || '',
+      unit: item.unit || prev?.unit || 'Unit',
+    };
+  });
+
+  // 2. Delete old items ONLY for this receive_order_id
+  const { error: delErr } = await supabase
+    .from('receive_order_items')
+    .delete()
+    .eq('receive_order_id', orderId);
+
+  if (delErr) throw delErr;
+
+  // 3. Insert repaired items in chunks; if any chunk fails, restore the backed-up old items immediately
+  const insertedItems = [];
+  const chunkSize = 200;
+  try {
+    for (let i = 0; i < itemsToInsert.length; i += chunkSize) {
+      const chunk = itemsToInsert.slice(i, i + chunkSize);
+      const { data: chunkData, error: insErr } = await supabase
+        .from('receive_order_items')
+        .insert(chunk)
+        .select('id, receive_order_id, location, barcode, product_name, ro_qty, received_qty, remark, unit');
+      if (insErr) throw insErr;
+      if (chunkData) insertedItems.push(...chunkData);
+    }
+  } catch (insertError) {
+    console.error('Re-import insert failed, attempting automatic restore of previous items:', insertError);
+    try {
+      await supabase.from('receive_order_items').delete().eq('receive_order_id', orderId);
+      if (existingItems && existingItems.length > 0) {
+        const restoreRows = existingItems.map(({ id, ...rest }) => rest);
+        for (let i = 0; i < restoreRows.length; i += chunkSize) {
+          await supabase.from('receive_order_items').insert(restoreRows.slice(i, i + chunkSize));
+        }
+      }
+    } catch (restoreErr) {
+      console.error('CRITICAL: Restore after failed re-import also failed:', restoreErr);
+    }
+    throw insertError;
+  }
+
+  // 4. Update ONLY total_items, total_ro_qty, updated_at on receive_orders (NEVER touch title/header/status)
+  const newTotalItems = insertedItems.length;
+  const newTotalRoQty = insertedItems.reduce((sum, it) => sum + (Number(it.ro_qty) || 0), 0);
+
+  const { error: updErr } = await supabase
+    .from('receive_orders')
+    .update({
+      total_items: newTotalItems,
+      total_ro_qty: newTotalRoQty,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', orderId);
+
+  if (updErr) throw updErr;
+
+  return {
+    orderId,
+    prevTotalItems,
+    prevTotalRoQty,
+    totalItems: newTotalItems,
+    totalRoQty: newTotalRoQty,
+    items: insertedItems.map((it) => ({
+      id: it.id,
+      location: it.location || '',
+      barcode: it.barcode,
+      productName: it.product_name,
+      roQty: it.ro_qty,
+      received: it.received_qty,
+      remark: it.remark || '',
+      unit: it.unit || 'Unit',
+    })),
+  };
+}
+
+/**
+ * Record an IMPORT or REIMPORT audit entry directly inside the existing receive_orders.notes column
+ * (JSON-encoded) — ZERO extra tables, ZERO SQL migration needed, synced across all devices!
+ */
+export async function logReceiveOrderImportHistory(entry) {
+  const orderId = entry.receiveOrderId;
+  const record = {
+    id: `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    receive_order_id: orderId || null,
+    action_type: entry.actionType || 'IMPORT',
+    ro_number: entry.roNumber || null,
+    full_reference: entry.fullReference || null,
+    store_code: entry.storeCode || null,
+    delivery_date: entry.deliveryDate || null,
+    file_name: entry.fileName || null,
+    sheet_name: entry.sheetName || null,
+    header_row_index: Number.isInteger(entry.headerRowIndex) ? entry.headerRowIndex : 0,
+    raw_headers: Array.isArray(entry.rawHeaders) ? entry.rawHeaders : [],
+    column_mapping: entry.columnMapping || {},
+    sample_rows: Array.isArray(entry.sampleRows) ? entry.sampleRows.slice(0, 5) : [],
+    total_items: Number(entry.totalItems) || 0,
+    total_ro_qty: Number(entry.totalRoQty) || 0,
+    prev_total_items: entry.prevTotalItems ?? null,
+    prev_total_ro_qty: entry.prevTotalRoQty ?? null,
+    imported_by: entry.importedBy || 'Staff',
+    created_at: new Date().toISOString(),
+  };
+
+  if (!orderId) return { data: record, missingTable: false };
+
+  try {
+    const { data: orderRow, error: readErr } = await supabase
+      .from('receive_orders')
+      .select('id, notes')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (readErr) throw readErr;
+
+    const { wrapper, list } = parseImportHistoryFromNotes(orderRow?.notes);
+    const nextHistory = [record, ...list].slice(0, 30);
+    const nextNotes = JSON.stringify({
+      ...wrapper,
+      import_history: nextHistory,
+    });
+
+    const { error: updErr } = await supabase
+      .from('receive_orders')
+      .update({ notes: nextNotes })
+      .eq('id', orderId);
+
+    if (updErr) throw updErr;
+    return { data: record, missingTable: false };
+  } catch (err) {
+    console.error('Failed to save import history into receive_orders.notes:', err);
+    return { data: record, missingTable: false, error: err };
+  }
+}
+
+/**
+ * Fetch IMPORT / REIMPORT audit history directly from existing receive_orders.notes column.
+ */
+export async function fetchReceiveOrderImportHistory({ receiveOrderId = null, limit = 150 } = {}) {
+  try {
+    let query = supabase
+      .from('receive_orders')
+      .select('id, ro_number, full_reference, store_code, delivery_date, notes, updated_at')
+      .not('notes', 'is', null)
+      .order('updated_at', { ascending: false })
+      .limit(200);
+
+    if (receiveOrderId) {
+      query = query.eq('id', receiveOrderId);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const flattened = [];
+    for (const order of data || []) {
+      const { list } = parseImportHistoryFromNotes(order.notes);
+      for (const item of list) {
+        flattened.push({
+          ...item,
+          receive_order_id: item.receive_order_id || order.id,
+          ro_number: item.ro_number || order.ro_number,
+          full_reference: item.full_reference || order.full_reference,
+          store_code: item.store_code || order.store_code,
+          delivery_date: item.delivery_date || order.delivery_date,
+        });
+      }
+    }
+
+    flattened.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    return { rows: flattened.slice(0, limit), missingTable: false };
+  } catch (err) {
+    console.error('Failed to fetch import history from receive_orders.notes:', err);
+    return { rows: [], missingTable: false, error: err };
+  }
+}
+
