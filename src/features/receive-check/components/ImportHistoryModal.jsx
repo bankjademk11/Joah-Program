@@ -73,7 +73,10 @@ export default function ImportHistoryModal({
   };
 
   const modalContent = (
-    <div className="fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-0 sm:p-3 animate-fade-in">
+    <div
+      className="fixed inset-0 z-[99999] bg-slate-950/80 flex items-center justify-center p-0 sm:p-3"
+      style={{ contain: 'strict' }}
+    >
       <div className="bg-white sm:rounded-3xl shadow-2xl w-full h-full overflow-hidden border border-slate-200 flex flex-col">
         {/* HEADER */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-900 px-6 py-5 text-white flex items-center justify-between shrink-0">

@@ -461,7 +461,7 @@ export default function ReceiveCheckV0({ onBack, currentUser }) {
     >
       {/* Full-screen Import Loading Overlay */}
       {isImporting && (
-        <div className="fixed inset-0 z-[99998] bg-slate-950/75 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[99998] bg-slate-950/80 flex flex-col items-center justify-center p-4">
           <div className="bg-white/95 rounded-3xl shadow-2xl px-12 py-10 flex flex-col items-center gap-5 border border-indigo-100 max-w-md w-full text-center">
             <div className="w-56 h-56 sm:w-64 sm:h-64 flex items-center justify-center">
               <img
@@ -553,7 +553,7 @@ export default function ReceiveCheckV0({ onBack, currentUser }) {
         )}
 
         {isLoading ? (
-          <div className="bg-white/90 backdrop-blur-xl rounded-3xl p-12 text-center border border-blue-50 shadow-lg space-y-4 max-w-lg mx-auto">
+          <div className="bg-white rounded-3xl p-12 text-center border border-blue-50 shadow-lg space-y-4 max-w-lg mx-auto">
             <div className="w-56 h-56 mx-auto flex items-center justify-center">
               <img
                 src={elephantLoadingGif}
@@ -687,7 +687,7 @@ export default function ReceiveCheckV0({ onBack, currentUser }) {
             onViewImportHistory={() => openHistoryForRo(activeRO)}
           />
         ) : (
-          <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-12 text-center border border-blue-50 shadow-lg space-y-4">
+          <div className="bg-white rounded-3xl p-12 text-center border border-blue-50 shadow-lg space-y-4">
             <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" />
             <p className="text-base font-bold text-slate-700">Loading order details...</p>
             <button

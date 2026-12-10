@@ -26,21 +26,18 @@
     min-height: 100vh;
   }
 
-  * {
-    @apply transition-colors duration-200;
-  }
 }
 
 @layer components {
 
   /* ===== GLASS CARDS ===== */
   .glass-card {
-    @apply bg-white/70 backdrop-blur-2xl border border-white/50 shadow-xl shadow-slate-200/50;
-    @apply dark:bg-slate-900/70 dark:border-slate-700/50 dark:shadow-2xl dark:shadow-black/30;
+    @apply bg-white/80 backdrop-blur-md border border-white/50 shadow-xl shadow-slate-200/50;
+    @apply dark:bg-slate-900/80 dark:border-slate-700/50 dark:shadow-2xl dark:shadow-black/30;
   }
 
   .glass-card-dark {
-    @apply bg-slate-900/90 backdrop-blur-2xl border border-slate-700/50 shadow-2xl shadow-black/40;
+    @apply bg-slate-900/90 backdrop-blur-md border border-slate-700/50 shadow-2xl shadow-black/40;
   }
 
   /* ===== PREMIUM BUTTONS ===== */

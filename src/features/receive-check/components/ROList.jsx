@@ -35,7 +35,7 @@ export default function ROList({
     return () => window.removeEventListener('click', handleClickOutside);
   }, [openMenuId]);
   return (
-    <div className="bg-white/95 backdrop-blur-xl rounded-3xl p-5 xl:p-6 shadow-lg border border-blue-50 space-y-4">
+    <div className="bg-white rounded-3xl p-5 xl:p-6 shadow-lg border border-blue-50 space-y-4">
       {/* FILTER ROW + ACTION BUTTONS */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         {/* LEFT: DATE, STORE, STATUS FILTERS */}

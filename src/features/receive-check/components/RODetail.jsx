@@ -156,7 +156,7 @@ export default function RODetail({
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       {/* TOP HEADER CARD */}
-      <div className="bg-white/80 backdrop-blur-xl rounded-3xl p-6 xl:p-8 shadow-xl border border-blue-100 relative overflow-hidden">
+      <div className="bg-white rounded-3xl p-6 xl:p-8 shadow-xl border border-blue-100 relative overflow-hidden">
         <div className="absolute right-0 top-0 w-[500px] h-[300px] bg-gradient-to-bl from-blue-100/80 via-sky-50/60 to-transparent rounded-full blur-2xl pointer-events-none -mr-20 -mt-20"></div>
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6 pb-6 border-b border-slate-100">
@@ -284,7 +284,7 @@ export default function RODetail({
 
       {/* ITEMS TABLE TAB */}
       {activeTab === 'items' && (
-      <div className="bg-white/90 backdrop-blur-xl rounded-3xl p-5 xl:p-6 shadow-lg border border-blue-50 space-y-4">
+      <div className="bg-white rounded-3xl p-5 xl:p-6 shadow-lg border border-blue-50 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <Barcode className="w-5 h-5 text-indigo-600" />

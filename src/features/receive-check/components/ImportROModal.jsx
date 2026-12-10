@@ -1,13 +1,118 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   UploadCloud, FileSpreadsheet, X, AlertCircle, CheckCircle2,
-  Calendar, Building2, Hash, FileText, Lock, RefreshCw, Columns, Table2, ShieldAlert
+  Calendar, Building2, Hash, FileText, Lock, RefreshCw, Columns, Table2, ShieldAlert, Loader2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { allBranches } from '../data/mockReceiveData';
 
 const MAX_VALID_RO_QTY = 9999; // ຫ້າມເກີນ 4 ຫຼັກ — ຖ້າເກີນ 9,999 ແປວ່າອາດເລືອກຊ່ອງ Barcode ຜິດມາໃສ່ຊ່ອງຈຳນວນ
+const MAX_PREVIEW_COLUMNS = 60; // ປ້ອງກັນໄຟລ໌ Excel ທີ່ມີຄໍລຳວ່າງຫຼາຍພັນຊ່ອງ (ເຊັ່ນ XFD) ຈົນ Browser ຄ້າງ
+
+const PreviewTablePanel = memo(function PreviewTablePanel({
+  previewRows,
+  newTotalQty,
+  hasInvalidQtyOver4Digits,
+  suspiciousCount,
+  isReimport,
+  isParsingFile,
+  colMap,
+  visibleLimit,
+  onShowMore,
+}) {
+  return (
+    <div className="lg:col-span-7 p-5 sm:p-6 bg-slate-50 flex flex-col lg:overflow-hidden min-h-[320px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
+        <span className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-2">
+          <FileText size={16} className="text-indigo-600" />
+          <span>
+            ຕົວຢ່າງຂໍ້ມູນທີ່ອ່ານໄດ້ ({previewRows.length.toLocaleString()} ລາຍການ · ລວມ {newTotalQty.toLocaleString()} ຊິ້ນ)
+          </span>
+        </span>
+        {previewRows.length > 0 && (
+          hasInvalidQtyOver4Digits ? (
+            <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-black text-[11px] border border-rose-200">
+              ⛔ RO Qty ເກີນ 4 ຫຼັກ ({suspiciousCount} ແຖວ)
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-black text-[11px]">
+              ✓ ພ້ອມ {isReimport ? 'Re-import' : 'Import'}
+            </span>
+          )
+        )}
+      </div>
+
+      {isParsingFile ? (
+        <div className="flex-1 rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center p-8 text-center text-slate-500 gap-2">
+          <Loader2 size={28} className="animate-spin text-indigo-600" />
+          <p className="text-sm font-black text-slate-700">ກຳລັງອ່ານໄຟລ໌ Excel...</p>
+          <p className="text-xs text-slate-400">ກະລຸນາລໍຖ້າຄາວໜຶ່ງ</p>
+        </div>
+      ) : previewRows.length > 0 ? (
+        <div
+          className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm"
+          style={{ contain: 'content' }}
+        >
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-100 text-[10px] text-slate-600 uppercase font-black sticky top-0 z-10 border-b border-slate-200">
+              <tr>
+                <th className="p-2.5 w-12 text-center">#</th>
+                <th className="p-2.5">Location ({colIndexToLetter(colMap.location)})</th>
+                <th className="p-2.5">Barcode ({colIndexToLetter(colMap.barcode)})</th>
+                <th className="p-2.5">Product ({colIndexToLetter(colMap.productName)})</th>
+                <th className={`p-2.5 text-right ${hasInvalidQtyOver4Digits ? 'bg-rose-100 text-rose-700' : ''}`}>
+                  RO Qty ({colIndexToLetter(colMap.roQty)})
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
+              {previewRows.slice(0, visibleLimit).map((r, i) => {
+                const isRowBadQty = Boolean(r.isSuspiciousQty);
+                return (
+                  <tr key={r.id || i} className={isRowBadQty ? 'bg-rose-50' : 'hover:bg-slate-50'}>
+                    <td className="p-2.5 text-center text-[11px] text-slate-400 font-mono">{i + 1}</td>
+                    <td className="p-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">{r.location || '-'}</td>
+                    <td className="p-2.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">{r.barcode}</td>
+                    <td className="p-2.5 max-w-[320px] truncate">{r.productName}</td>
+                    <td className={`p-2.5 text-right font-black font-mono whitespace-nowrap ${isRowBadQty ? 'text-rose-600 bg-rose-100/70' : 'text-slate-900'}`}>
+                      {r.roQty.toLocaleString()}
+                      {isRowBadQty && <span className="ml-1.5 text-[10px] font-sans">⚠ &gt;4 ຫຼັກ</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {previewRows.length > visibleLimit && (
+            <div className="p-3 text-center text-[11px] text-slate-500 font-bold bg-slate-50 border-t border-slate-100 flex items-center justify-center gap-3">
+              <span>
+                ...ແລະ ອີກ {(previewRows.length - visibleLimit).toLocaleString()} ລາຍການ (ລະບົບຈະ Import ທັງໝົດ {previewRows.length.toLocaleString()} ລາຍການ)
+              </span>
+              {visibleLimit < 200 && (
+                <button
+                  type="button"
+                  onClick={onShowMore}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-indigo-600 font-black cursor-pointer"
+                >
+                  ສະແດງເພີ່ມ (+50)
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 rounded-2xl border-2 border-dashed border-slate-200 bg-white flex flex-col items-center justify-center p-8 text-center text-slate-400">
+          <FileSpreadsheet size={40} className="mb-2 text-slate-300" />
+          <p className="text-sm font-black text-slate-500">ຍັງບໍ່ມີຂໍ້ມູນ Preview</p>
+          <p className="text-xs text-slate-400 mt-1">
+            ກະລຸນາອັບໂຫຼດໄຟລ໌ Excel ທາງດ້ານຊ້າຍ ເພື່ອກວດສອບລຳດັບຄໍລຳ ແລະ ຂໍ້ມູນກ່ອນ Import
+          </p>
+        </div>
+      )}
+    </div>
+  );
+});
 
 function colIndexToLetter(index) {
   if (index === null || index === undefined || index < 0) return '—';
@@ -95,6 +200,8 @@ export default function ImportROModal({
   const [colMap, setColMap] = useState({ location: -1, barcode: -1, productName: -1, roQty: -1 });
   const [errorMsg, setErrorMsg] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isParsingFile, setIsParsingFile] = useState(false);
+  const [visiblePreviewLimit, setVisiblePreviewLimit] = useState(50);
 
   const fileInputRef = useRef(null);
   const workbookRef = useRef(null);
@@ -123,15 +230,28 @@ export default function ImportROModal({
     }
   }, [isOpen, isReimport, targetRo]);
 
-  // Build normalized header options from the chosen headerRowIndex
+  // Build normalized header options from the chosen headerRowIndex (trimmed & capped so blank XFD columns never freeze the browser)
   const rawHeaders = useMemo(() => {
     if (!rawSheetRows.length) return [];
     const headerRow = rawSheetRows[headerRowIndex] || [];
-    const maxCols = Math.max(
-      headerRow.length,
-      ...rawSheetRows.slice(headerRowIndex, headerRowIndex + 6).map((r) => (Array.isArray(r) ? r.length : 0))
-    );
-    return Array.from({ length: maxCols }, (_, idx) => {
+    const sampleRows = rawSheetRows.slice(headerRowIndex, headerRowIndex + 25);
+
+    let lastNonEmptyCol = -1;
+    for (let rIdx = 0; rIdx < sampleRows.length; rIdx++) {
+      const row = sampleRows[rIdx];
+      if (!Array.isArray(row)) continue;
+      const limit = Math.min(row.length, MAX_PREVIEW_COLUMNS);
+      for (let c = limit - 1; c > lastNonEmptyCol; c--) {
+        const v = row[c];
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          lastNonEmptyCol = c;
+          break;
+        }
+      }
+    }
+
+    const colCount = Math.min(MAX_PREVIEW_COLUMNS, Math.max(0, lastNonEmptyCol + 1));
+    return Array.from({ length: colCount }, (_, idx) => {
       const rawVal = headerRow[idx];
       const label = rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== ''
         ? String(rawVal).trim()
@@ -187,6 +307,15 @@ export default function ImportROModal({
   );
   const hasInvalidQtyOver4Digits = suspiciousQtyRows.length > 0;
 
+  const newTotalQty = useMemo(
+    () => previewRows.reduce((s, it) => s + it.roQty, 0),
+    [previewRows]
+  );
+
+  const handleShowMorePreview = useCallback(() => {
+    setVisiblePreviewLimit((n) => Math.min(200, n + 50));
+  }, []);
+
   if (!isOpen) return null;
 
   const currentBranchObj = allBranches.find((b) => b.tag === selectedBranch) || {
@@ -196,7 +325,7 @@ export default function ImportROModal({
 
   const loadSheetFromWorkbook = (workbook, sheetName) => {
     const worksheet = workbook.Sheets[sheetName];
-    const rawJson = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+    const rawJson = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', blankrows: false });
     if (!rawJson || rawJson.length < 2) {
       setErrorMsg(`Sheet "${sheetName}" ບໍ່ມີຂໍ້ມູນ ຫຼື ຮູບແບບບໍ່ຖືກຕ້ອງ`);
       setRawSheetRows([]);
@@ -204,6 +333,7 @@ export default function ImportROModal({
     }
     setErrorMsg('');
     setSelectedSheet(sheetName);
+    setVisiblePreviewLimit(50);
     setRawSheetRows(rawJson);
     const detected = detectHeaderAndMapping(rawJson);
     setHeaderRowIndex(detected.headerRowIndex);
@@ -216,29 +346,47 @@ export default function ImportROModal({
 
     setErrorMsg('');
     setFile(selectedFile);
+    setIsParsingFile(true);
 
     const reader = new FileReader();
     reader.onload = (evt) => {
-      try {
-        const data = new Uint8Array(evt.target.result);
-        if (!data || data.length === 0) {
-          setErrorMsg('ໄຟລ໌ Excel ວ່າງ ຫຼື ອ່ານບໍ່ໄດ້');
-          return;
+      // Yield 1 frame so the parsing spinner renders before heavy XLSX decoding
+      setTimeout(() => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          if (!data || data.length === 0) {
+            setErrorMsg('ໄຟລ໌ Excel ວ່າງ ຫຼື ອ່ານບໍ່ໄດ້');
+            return;
+          }
+          const workbook = XLSX.read(data, {
+            type: 'array',
+            cellStyles: false,
+            cellHTML: false,
+            cellFormula: false,
+            cellNF: false,
+            bookDeps: false,
+            bookProps: false,
+          });
+          workbookRef.current = workbook;
+          const names = workbook.SheetNames || [];
+          setSheetNames(names);
+          if (names.length === 0) {
+            setErrorMsg('ໄຟລ໌ Excel ບໍ່ມີ Sheet');
+            return;
+          }
+          loadSheetFromWorkbook(workbook, names[0]);
+        } catch (err) {
+          console.error(err);
+          setErrorMsg('ເກີດຂໍ້ຜິດພາດໃນການອ່ານໄຟລ໌ Excel: ' + err.message);
+          setRawSheetRows([]);
+        } finally {
+          setIsParsingFile(false);
         }
-        const workbook = XLSX.read(data, { type: 'array' });
-        workbookRef.current = workbook;
-        const names = workbook.SheetNames || [];
-        setSheetNames(names);
-        if (names.length === 0) {
-          setErrorMsg('ໄຟລ໌ Excel ບໍ່ມີ Sheet');
-          return;
-        }
-        loadSheetFromWorkbook(workbook, names[0]);
-      } catch (err) {
-        console.error(err);
-        setErrorMsg('ເກີດຂໍ້ຜິດພາດໃນການອ່ານໄຟລ໌ Excel: ' + err.message);
-        setRawSheetRows([]);
-      }
+      }, 16);
+    };
+    reader.onerror = () => {
+      setErrorMsg('ບໍ່ສາມາດອ່ານໄຟລ໌ໄດ້');
+      setIsParsingFile(false);
     };
     reader.readAsArrayBuffer(selectedFile);
   };
@@ -374,11 +522,12 @@ export default function ImportROModal({
     }
   };
 
-  const newTotalQty = previewRows.reduce((s, it) => s + it.roQty, 0);
-
   const modalContent = (
-    <div className="fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-0 sm:p-3 animate-fade-in">
-      <div className="bg-white sm:rounded-3xl shadow-2xl w-full h-full overflow-hidden border border-slate-200 flex flex-col">
+    <div
+      className="fixed inset-0 z-[99999] bg-slate-950/80 flex items-center justify-center p-0 sm:p-3"
+      style={{ contain: 'strict' }}
+    >
+      <div className="bg-white sm:rounded-2xl shadow-2xl w-full h-full overflow-hidden border border-slate-200 flex flex-col">
         {/* MODAL HEADER */}
         <div
           className={`px-6 py-4 text-white flex items-center justify-between shrink-0 ${
@@ -388,7 +537,7 @@ export default function ImportROModal({
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 backdrop-blur-md flex items-center justify-center border border-white/20 shrink-0">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center border border-white/20 shrink-0">
               {isReimport ? <RefreshCw size={20} className="text-white" /> : <FileSpreadsheet size={22} className="text-white" />}
             </div>
             <div className="min-w-0">
@@ -690,76 +839,18 @@ export default function ImportROModal({
             )}
           </div>
 
-          {/* RIGHT PANEL: Full-Height Live Preview Table */}
-          <div className="lg:col-span-7 p-5 sm:p-6 bg-slate-50/70 flex flex-col lg:overflow-hidden min-h-[320px]">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
-              <span className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-2">
-                <FileText size={16} className="text-indigo-600" />
-                <span>
-                  ຕົວຢ່າງຂໍ້ມູນທີ່ອ່ານໄດ້ ({previewRows.length.toLocaleString()} ລາຍການ · ລວມ {newTotalQty.toLocaleString()} ຊິ້ນ)
-                </span>
-              </span>
-              {previewRows.length > 0 && (
-                hasInvalidQtyOver4Digits ? (
-                  <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-black text-[11px] border border-rose-200">
-                    ⛔ RO Qty ເກີນ 4 ຫຼັກ ({suspiciousQtyRows.length} ແຖວ)
-                  </span>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-black text-[11px]">
-                    ✓ ພ້ອມ {isReimport ? 'Re-import' : 'Import'}
-                  </span>
-                )
-              )}
-            </div>
-
-            {previewRows.length > 0 ? (
-              <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-[10px] text-slate-600 uppercase font-black sticky top-0 z-10 border-b border-slate-200">
-                    <tr>
-                      <th className="p-2.5 w-12 text-center">#</th>
-                      <th className="p-2.5">Location ({colIndexToLetter(colMap.location)})</th>
-                      <th className="p-2.5">Barcode ({colIndexToLetter(colMap.barcode)})</th>
-                      <th className="p-2.5">Product ({colIndexToLetter(colMap.productName)})</th>
-                      <th className={`p-2.5 text-right ${hasInvalidQtyOver4Digits ? 'bg-rose-100 text-rose-700' : ''}`}>
-                        RO Qty ({colIndexToLetter(colMap.roQty)})
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
-                    {previewRows.slice(0, 100).map((r, i) => {
-                      const isRowBadQty = Boolean(r.isSuspiciousQty);
-                      return (
-                        <tr key={i} className={isRowBadQty ? 'bg-rose-50/90' : 'hover:bg-slate-50'}>
-                          <td className="p-2.5 text-center text-[11px] text-slate-400 font-mono">{i + 1}</td>
-                          <td className="p-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">{r.location || '-'}</td>
-                          <td className="p-2.5 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">{r.barcode}</td>
-                          <td className="p-2.5 max-w-[320px] truncate">{r.productName}</td>
-                          <td className={`p-2.5 text-right font-black font-mono whitespace-nowrap ${isRowBadQty ? 'text-rose-600 bg-rose-100/70' : 'text-slate-900'}`}>
-                            {r.roQty.toLocaleString()}
-                            {isRowBadQty && <span className="ml-1.5 text-[10px] font-sans">⚠ &gt;4 ຫຼັກ</span>}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {previewRows.length > 100 && (
-                  <div className="p-3 text-center text-[11px] text-slate-500 font-bold bg-slate-50 border-t border-slate-100">
-                    ...ແລະ ອີກ {(previewRows.length - 100).toLocaleString()} ລາຍການ (ລະບົບຈະ Import ທັງໝົດ {previewRows.length.toLocaleString()} ລາຍການ)
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex-1 rounded-2xl border-2 border-dashed border-slate-200 bg-white/80 flex flex-col items-center justify-center p-8 text-center text-slate-400">
-                <FileSpreadsheet size={40} className="mb-2 text-slate-300" />
-                <p className="text-sm font-black text-slate-500">ຍັງບໍ່ມີຂໍ້ມູນ Preview</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  ກະລຸນາອັບໂຫຼດໄຟລ໌ Excel ທາງດ້ານຊ້າຍ ເພື່ອກວດສອບລຳດັບຄໍລຳ ແລະ ຂໍ້ມູນກ່ອນ Import
-                </p>
-              </div>
-            )}
-          </div>
+          {/* RIGHT PANEL: Full-Height Memoized Live Preview Table */}
+          <PreviewTablePanel
+            previewRows={previewRows}
+            newTotalQty={newTotalQty}
+            hasInvalidQtyOver4Digits={hasInvalidQtyOver4Digits}
+            suspiciousCount={suspiciousQtyRows.length}
+            isReimport={isReimport}
+            isParsingFile={isParsingFile}
+            colMap={colMap}
+            visibleLimit={visiblePreviewLimit}
+            onShowMore={handleShowMorePreview}
+          />
         </div>
 
         {/* MODAL FOOTER */}

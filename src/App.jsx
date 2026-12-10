@@ -1084,7 +1084,7 @@ function AppContent() {
         )}
 
         {/* Navigation */}
-        {!['stock-count-lak8', 'visual-lens-search', 'it-tools-ps5', 'check-price', 'check-price-ultimate', 'manager-evaluation'].includes(step) && <Navbar
+        {!['stock-count-lak8', 'visual-lens-search', 'it-tools-ps5', 'check-price', 'check-price-ultimate', 'manager-evaluation', 'receive-check-v0'].includes(step) && <Navbar
           step={step}
           dbSource={dbSource}
           dataSourceLabel={dataSourceLabel}

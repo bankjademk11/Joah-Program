@@ -49,14 +49,15 @@ const SeasonalBackground = ({ className = '', theme = 'night' }) => {
     return (
         <div
             className={`fixed inset-0 w-full h-full pointer-events-none overflow-hidden select-none ${className}`}
-            style={{ zIndex: -1 }}
+            style={{ zIndex: 0, contain: 'strict', transform: 'translateZ(0)' }}
         >
             {/* ── Background image ─────────────────────────────────────── */}
             <img
                 src={bgImage}
                 alt=""
                 aria-hidden="true"
-                className="absolute inset-0 w-full h-full transition-opacity duration-1000"
+                decoding="async"
+                className="absolute inset-0 w-full h-full"
                 style={{ objectFit: 'cover', objectPosition: 'center' }}
                 draggable={false}
             />

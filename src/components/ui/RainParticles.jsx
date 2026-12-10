@@ -80,9 +80,11 @@ const getSeasonTheme = () => {
 
 };
 
-// Theme Resolver
+// Theme Resolver (cached to avoid 60x/sec localStorage reads inside animation loop)
+let _cachedActiveTheme = null;
 
 export const getActiveTheme = () => {
+    if (_cachedActiveTheme) return _cachedActiveTheme;
 
     try {
 
@@ -108,7 +110,8 @@ export const getActiveTheme = () => {
 
             if (now >= hwStart && now < hwEnd) {
 
-                return 'halloween';                 // still Halloween 🎃
+                _cachedActiveTheme = 'halloween';
+                return _cachedActiveTheme;                 // still Halloween 🎃
 
             } else {
 
@@ -116,27 +119,24 @@ export const getActiveTheme = () => {
 
                 try { localStorage.removeItem('joah_particle_mode'); } catch (_) { }
 
-                return getSeasonTheme();            // fall through to calendar
+                _cachedActiveTheme = getSeasonTheme();
+                return _cachedActiveTheme;            // fall through to calendar
 
             }
 
         }
 
-        if (manual === 'christmas') return 'christmas';
-
-        if (manual === 'winter') return 'winter';
-
-        if (manual === 'sakura') return 'sakura';
-
-        if (manual === 'cubes') return 'cubes';
-
-        // 'halloween' manual is already handled above with expiry check
+        if (manual === 'christmas' || manual === 'winter' || manual === 'sakura' || manual === 'cubes') {
+            _cachedActiveTheme = manual;
+            return _cachedActiveTheme;
+        }
 
     } catch (_) { }
 
     // No override (or override was cleared) → use calendar season
 
-    return getSeasonTheme();
+    _cachedActiveTheme = getSeasonTheme();
+    return _cachedActiveTheme;
 
 };
 
@@ -155,6 +155,8 @@ if (typeof window !== 'undefined') {
     window.__setParticleTheme = (theme) => {
 
         // 'halloween' | 'sakura' | 'cubes' | 'auto'
+
+        _cachedActiveTheme = null;
 
         if (theme === 'auto') localStorage.removeItem('joah_particle_mode');
 
@@ -267,9 +269,9 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
     const EMBER_COUNT = 18; // Atmospheric glow embers
 
-    const SNOWFLAKE_COUNT = 42; // 6-pointed ice crystals & soft snow puffs
+    const SNOWFLAKE_COUNT = 26; // Lightweight ice crystals & soft snow puffs (office-PC friendly)
 
-    const STARLIGHT_COUNT = 22; // Twinkling aurora & warm lantern sparks
+    const STARLIGHT_COUNT = 10; // Subtle twinkling aurora & warm lantern sparks
 
     const CONNECTION_DIST = 180;
 
@@ -620,35 +622,93 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
+        let viewW = window.innerWidth;
+        let viewH = window.innerHeight;
+
+        // Pre-rendered offscreen sprite cache (avoids creating 2,000+ CanvasGradients/sec)
+        const spriteCache = new Map();
+        const getGlowSprite = (rgb, withCore = false) => {
+            const key = `${rgb[0]}_${rgb[1]}_${rgb[2]}_${withCore ? 1 : 0}`;
+            let spr = spriteCache.get(key);
+            if (spr) return spr;
+            const dim = 32;
+            const half = dim / 2;
+            spr = document.createElement('canvas');
+            spr.width = dim;
+            spr.height = dim;
+            const sctx = spr.getContext('2d');
+            const [r, g, b] = rgb;
+            const grd = sctx.createRadialGradient(half, half, 0, half, half, half);
+            grd.addColorStop(0, `rgba(${r},${g},${b},0.95)`);
+            grd.addColorStop(0.5, `rgba(${r},${g},${b},0.42)`);
+            grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+            sctx.fillStyle = grd;
+            sctx.beginPath();
+            sctx.arc(half, half, half, 0, Math.PI * 2);
+            sctx.fill();
+            if (withCore) {
+                sctx.fillStyle = '#ffffff';
+                sctx.beginPath();
+                sctx.arc(half, half, 3.2, 0, Math.PI * 2);
+                sctx.fill();
+            }
+            spriteCache.set(key, spr);
+            return spr;
+        };
+
+        const getCrystalSprite = (rgb) => {
+            const key = `cry_${rgb[0]}_${rgb[1]}_${rgb[2]}`;
+            let spr = spriteCache.get(key);
+            if (spr) return spr;
+            const dim = 36;
+            const half = dim / 2;
+            const rad = 14;
+            spr = document.createElement('canvas');
+            spr.width = dim;
+            spr.height = dim;
+            const sctx = spr.getContext('2d');
+            const [r, g, b] = rgb;
+            sctx.translate(half, half);
+            sctx.strokeStyle = `rgba(${r},${g},${b},0.92)`;
+            sctx.lineWidth = 1.6;
+            sctx.lineCap = 'round';
+            for (let i = 0; i < 6; i++) {
+                sctx.beginPath();
+                sctx.moveTo(0, 0);
+                sctx.lineTo(0, -rad);
+                const bY = -rad * 0.62;
+                const bSpread = rad * 0.26;
+                sctx.moveTo(0, bY);
+                sctx.lineTo(-bSpread, bY - bSpread * 0.75);
+                sctx.moveTo(0, bY);
+                sctx.lineTo(bSpread, bY - bSpread * 0.75);
+                sctx.stroke();
+                sctx.rotate(Math.PI / 3);
+            }
+            sctx.fillStyle = '#ffffff';
+            sctx.beginPath();
+            sctx.arc(0, 0, 2.1, 0, Math.PI * 2);
+            sctx.fill();
+            spriteCache.set(key, spr);
+            return spr;
+        };
+
         const resize = () => {
-
-            const dpr = window.devicePixelRatio || 1;
-
-            const pRect = canvas.parentElement?.getBoundingClientRect();
-
-            const w = pRect && pRect.width > 0 ? pRect.width : window.innerWidth;
-
-            const h = pRect && pRect.height > 0 ? pRect.height : window.innerHeight;
-
-            canvas.width = w * dpr;
-
-            canvas.height = h * dpr;
-
-            canvas.style.width = w + 'px';
-
-            canvas.style.height = h + 'px';
-
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
+            // Cap canvas DPR to 1 for ambient background particles (cuts GPU fill-rate 2x-4x on 125%-200% Windows displays)
+            viewW = window.innerWidth;
+            viewH = window.innerHeight;
+            canvas.width = viewW;
+            canvas.height = viewH;
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
         };
 
         resize();
 
-        window.addEventListener('resize', resize);
+        window.addEventListener('resize', resize, { passive: true });
 
-        const w = canvas.width / (window.devicePixelRatio || 1);
+        const w = viewW;
 
-        const h = canvas.height / (window.devicePixelRatio || 1);
+        const h = viewH;
 
         // Init pools
 
@@ -668,33 +728,33 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
         starlightRef.current = Array.from({ length: STARLIGHT_COUNT }, () => createStarlight(w, h, true));
 
+        let lastTrailTime = 0;
+
         const handleMouseMove = (e) => {
-
-            const rect = canvas.getBoundingClientRect();
-
-            const mx = e.clientX - rect.left;
-            const my = e.clientY - rect.top;
+            // Canvas is fixed inset-0: clientX/clientY equals canvas coords without forcing layout reflow
+            const mx = e.clientX;
+            const my = e.clientY;
             mouseRef.current.x = mx;
             mouseRef.current.y = my;
 
-            // ✨ Magical Christmas golden stardust cursor trail (capped for 60fps)
-            if (getActiveTheme() === 'christmas' && ghostEmojisRef.current.length < 36 && Math.random() < 0.45) {
-                const trailGlyphs = ['✦', '✧', '✨', '•'];
+            // Lightweight golden stardust trail (throttled & dot-rendered — zero DirectWrite emoji lag)
+            const now = performance.now();
+            if (getActiveTheme() === 'christmas' && now - lastTrailTime > 55 && ghostEmojisRef.current.length < 16) {
+                lastTrailTime = now;
                 ghostEmojisRef.current.push({
-                    x: mx + (Math.random() - 0.5) * 10,
-                    y: my + (Math.random() - 0.5) * 10,
-                    emoji: trailGlyphs[Math.floor(Math.random() * trailGlyphs.length)],
-                    size: 9 + Math.random() * 8,
-                    vx: (Math.random() - 0.5) * 0.7,
-                    vy: -0.4 - Math.random() * 0.7,
-                    rotation: (Math.random() - 0.5) * 0.4,
-                    spin: (Math.random() - 0.5) * 0.04,
-                    life: 0.9,
-                    decay: 0.032 + Math.random() * 0.015,
+                    x: mx + (Math.random() - 0.5) * 8,
+                    y: my + (Math.random() - 0.5) * 8,
+                    isDot: true,
+                    size: 2.2 + Math.random() * 2.2,
+                    vx: (Math.random() - 0.5) * 0.6,
+                    vy: -0.35 - Math.random() * 0.55,
+                    rotation: 0,
+                    spin: 0,
+                    life: 0.85,
+                    decay: 0.045,
                     color: Math.random() > 0.3 ? '#fde68a' : '#fb7185',
                 });
             }
-
         };
 
         const handleMouseLeave = () => {
@@ -1099,54 +1159,24 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
         };
 
-        // ❄️ Early Winter Ice Crystal & Soft Snow Renderer (zero shadowBlur = 60fps)
+        // ❄️ Pre-rendered Sprite Ice Crystal & Soft Snow Renderer (zero per-frame gradients/strokes)
         const drawSnowflake = (f) => {
             const { x, y, size, isCrystal, angle, rgb, opacity } = f;
-            const [r, g, b] = rgb;
-            ctx.save();
-            ctx.translate(x, y);
             ctx.globalAlpha = opacity;
 
             if (!isCrystal) {
-                // Soft snow puff with gentle radial falloff
-                const grd = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 1.6);
-                grd.addColorStop(0, `rgba(${r},${g},${b},0.95)`);
-                grd.addColorStop(0.55, `rgba(${r},${g},${b},0.45)`);
-                grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
-                ctx.fillStyle = grd;
-                ctx.beginPath();
-                ctx.arc(0, 0, size * 1.6, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
+                const spr = getGlowSprite(rgb, false);
+                const d = size * 3.2;
+                ctx.drawImage(spr, x - d * 0.5, y - d * 0.5, d, d);
                 return;
             }
 
-            // 6-pointed geometric ice crystal
+            const spr = getCrystalSprite(rgb);
+            const d = size * 2.5;
+            ctx.save();
+            ctx.translate(x, y);
             ctx.rotate(angle);
-            ctx.strokeStyle = `rgba(${r},${g},${b},0.92)`;
-            ctx.lineWidth = Math.max(0.9, size * 0.11);
-            ctx.lineCap = 'round';
-
-            for (let i = 0; i < 6; i++) {
-                ctx.beginPath();
-                ctx.moveTo(0, 0);
-                ctx.lineTo(0, -size);
-                // Little crystal chevron near tip
-                const bY = -size * 0.62;
-                const bSpread = size * 0.26;
-                ctx.moveTo(0, bY);
-                ctx.lineTo(-bSpread, bY - bSpread * 0.75);
-                ctx.moveTo(0, bY);
-                ctx.lineTo(bSpread, bY - bSpread * 0.75);
-                ctx.stroke();
-                ctx.rotate(Math.PI / 3);
-            }
-
-            // Crisp glowing center dot
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(0, 0, size * 0.16, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.drawImage(spr, -d * 0.5, -d * 0.5, d, d);
             ctx.restore();
         };
 
@@ -1206,15 +1236,31 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
         };
 
-        // Main Animation Loop
+        // Main Animation Loop (throttled to ~30fps & auto-paused when tab hidden for office PCs)
+        const prefersReducedMotion =
+            typeof window !== 'undefined' &&
+            window.matchMedia &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-        const animate = () => {
+        let lastFrameTime = 0;
+        const TARGET_FRAME_MS = 33; // ~30fps — half the GPU load, smooth gentle snowfall
 
-            const width = canvas.width / (window.devicePixelRatio || 1);
+        const animate = (now = performance.now()) => {
+            animFrameRef.current = requestAnimationFrame(animate);
 
-            const height = canvas.height / (window.devicePixelRatio || 1);
+            if (document.hidden || prefersReducedMotion) return;
+
+            const delta = now - lastFrameTime;
+            if (lastFrameTime && delta < TARGET_FRAME_MS) return;
+            const dt = lastFrameTime ? Math.min(2.4, delta / 16.67) : 1;
+            lastFrameTime = now;
+
+            const width = viewW;
+
+            const height = viewH;
 
             ctx.clearRect(0, 0, width, height);
+            ctx.globalAlpha = 1;
 
             const mx = mouseRef.current.x;
 
@@ -1653,11 +1699,11 @@ const SmartWeatherParticles = ({ className = '' }) => {
                 // ❄️🎄 MODE 3.5: EARLY WINTER & MERRY CHRISTMAS SNOW + WARM SPARKLES
                 // ==========================================
 
-                // 1. Twinkling Aurora & Warm Lantern Glow Motes
+                // 1. Twinkling Aurora & Warm Lantern Glow Motes (pre-rendered sprites)
                 starlightRef.current.forEach((s) => {
-                    s.phase += s.pulseSpeed;
-                    s.y += s.speedY;
-                    s.x += s.speedX + Math.sin(s.phase) * 0.22;
+                    s.phase += s.pulseSpeed * dt;
+                    s.y += s.speedY * dt;
+                    s.x += (s.speedX + Math.sin(s.phase) * 0.22) * dt;
 
                     if (s.y < -15) {
                         s.y = height + 15;
@@ -1667,47 +1713,34 @@ const SmartWeatherParticles = ({ className = '' }) => {
                     if (s.x < -15) s.x = width + 15;
 
                     const pulseOp = s.opacity * (0.5 + 0.5 * Math.sin(s.phase));
-                    const [r, g, b] = s.rgb;
-
-                    ctx.save();
-                    const sGrd = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.size * 2.4);
-                    sGrd.addColorStop(0, `rgba(${r},${g},${b},${pulseOp})`);
-                    sGrd.addColorStop(0.5, `rgba(${r},${g},${b},${pulseOp * 0.45})`);
-                    sGrd.addColorStop(1, `rgba(${r},${g},${b},0)`);
-                    ctx.fillStyle = sGrd;
-                    ctx.beginPath();
-                    ctx.arc(s.x, s.y, s.size * 2.4, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    ctx.fillStyle = '#ffffff';
-                    ctx.globalAlpha = pulseOp * 0.9;
-                    ctx.beginPath();
-                    ctx.arc(s.x, s.y, s.size * 0.65, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.restore();
+                    const spr = getGlowSprite(s.rgb, true);
+                    const d = s.size * 4.8;
+                    ctx.globalAlpha = pulseOp;
+                    ctx.drawImage(spr, s.x - d * 0.5, s.y - d * 0.5, d, d);
                 });
 
-                // 2. Drifting 6-Pointed Ice Crystals & Soft Snowflakes
+                // 2. Drifting 6-Pointed Ice Crystals & Soft Snowflakes (pre-rendered sprites)
                 snowflakesRef.current.forEach((flake) => {
-                    flake.swayAngle += flake.swaySpeed;
-                    flake.x += flake.speedX + Math.sin(flake.swayAngle) * flake.swayRadius;
-                    flake.y += flake.speedY;
-                    flake.angle += flake.spinSpeed + flake.boostSpin;
+                    flake.swayAngle += flake.swaySpeed * dt;
+                    flake.x += (flake.speedX + Math.sin(flake.swayAngle) * flake.swayRadius) * dt;
+                    flake.y += flake.speedY * dt;
+                    flake.angle += (flake.spinSpeed + flake.boostSpin) * dt;
                     if (flake.boostSpin > 0.001) {
-                        flake.boostSpin *= 0.94;
+                        flake.boostSpin *= 0.92;
                     } else {
                         flake.boostSpin = 0;
                     }
 
-                    // Gentle mouse breeze interaction
+                    // Gentle mouse breeze interaction (squared distance skips sqrt for far flakes)
                     const dx = mx - flake.x;
                     const dy = my - flake.y;
-                    const dist = Math.sqrt(dx * dx + dy * dy);
-                    if (dist < MOUSE_RADIUS && dist > 0) {
+                    const distSq = dx * dx + dy * dy;
+                    if (distSq < MOUSE_RADIUS * MOUSE_RADIUS && distSq > 1) {
+                        const dist = Math.sqrt(distSq);
                         const force = (MOUSE_RADIUS - dist) / MOUSE_RADIUS;
-                        flake.x -= (dx / dist) * force * 2.2;
-                        flake.y -= (dy / dist) * force * 2.2;
-                        flake.angle += force * 0.05;
+                        flake.x -= (dx / dist) * force * 2.0 * dt;
+                        flake.y -= (dy / dist) * force * 2.0 * dt;
+                        flake.angle += force * 0.04 * dt;
                     }
 
                     if (flake.y > height + 25) {
@@ -1719,32 +1752,42 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
                     drawSnowflake(flake);
                 });
+                ctx.globalAlpha = 1;
 
-                // 3. Floating emoji reactions when a crystal is tapped
+                // 3. Lightweight cursor trail dots & tap emoji reactions
                 for (let i = ghostEmojisRef.current.length - 1; i >= 0; i--) {
                     const emoji = ghostEmojisRef.current[i];
-                    emoji.x += emoji.vx;
-                    emoji.y += emoji.vy;
-                    emoji.vy -= 0.01;
-                    emoji.rotation += emoji.spin;
-                    emoji.life -= emoji.decay;
+                    emoji.x += emoji.vx * dt;
+                    emoji.y += emoji.vy * dt;
+                    emoji.vy -= 0.01 * dt;
+                    emoji.rotation += emoji.spin * dt;
+                    emoji.life -= emoji.decay * dt;
 
                     if (emoji.life <= 0) {
                         ghostEmojisRef.current.splice(i, 1);
                         continue;
                     }
 
-                    ctx.save();
-                    ctx.globalAlpha = Math.max(0, emoji.life);
-                    ctx.translate(emoji.x, emoji.y);
-                    ctx.rotate(emoji.rotation);
-                    ctx.font = `${emoji.size}px sans-serif`;
-                    if (emoji.color) ctx.fillStyle = emoji.color;
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(emoji.emoji, 0, 0);
-                    ctx.restore();
+                    if (emoji.isDot) {
+                        ctx.globalAlpha = Math.max(0, emoji.life);
+                        ctx.fillStyle = emoji.color || '#fde68a';
+                        ctx.beginPath();
+                        ctx.arc(emoji.x, emoji.y, emoji.size, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else {
+                        ctx.save();
+                        ctx.globalAlpha = Math.max(0, emoji.life);
+                        ctx.translate(emoji.x, emoji.y);
+                        ctx.rotate(emoji.rotation);
+                        ctx.font = `${emoji.size}px sans-serif`;
+                        if (emoji.color) ctx.fillStyle = emoji.color;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(emoji.emoji, 0, 0);
+                        ctx.restore();
+                    }
                 }
+                ctx.globalAlpha = 1;
 
             } else {
 
@@ -1864,8 +1907,6 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
             }
 
-            animFrameRef.current = requestAnimationFrame(animate);
-
         };
 
         animFrameRef.current = requestAnimationFrame(animate);
@@ -1893,7 +1934,7 @@ const SmartWeatherParticles = ({ className = '' }) => {
 
             className={`fixed inset-0 w-full h-full pointer-events-none ${className}`}
 
-            style={{ zIndex: 0 }}
+            style={{ zIndex: 1, contain: 'strict' }}
 
         />
 
