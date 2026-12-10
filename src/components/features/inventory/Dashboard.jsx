@@ -112,21 +112,15 @@ const Dashboard = ({ stats, activeFilter, onFilterChange, hideZeroQty, onHideZer
                     return (
                         <div
                             key={card.id}
-                            className={`group relative overflow-hidden rounded-[1.75rem] transition-all duration-500 cursor-pointer
+                            className={`group relative overflow-hidden rounded-[1.75rem] transition-all duration-200 cursor-pointer
                                 ${isActive
-                                    ? `bg-gradient-to-br ${card.gradient} shadow-2xl ${card.glow} scale-[1.03] ring-2 ring-white/50 dark:ring-white/20 ring-offset-4 ring-offset-transparent`
-                                    : 'bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl hover:bg-white dark:hover:bg-slate-800 hover:shadow-xl hover:-translate-y-1'
+                                    ? `bg-gradient-to-br ${card.gradient} shadow-xl ${card.glow} scale-[1.02] ring-2 ring-white/50 dark:ring-white/20 ring-offset-4 ring-offset-transparent`
+                                    : 'bg-white dark:bg-slate-800 hover:shadow-xl hover:-translate-y-0.5 border border-slate-100 dark:border-slate-700/60'
                                 }`}
-                            style={{ animationDelay: `${index * 80}ms` }}
                             onClick={() => onFilterChange(card.id)}
                         >
                             {/* Background Pattern */}
                             <div className={`absolute inset-0 opacity-10 bg-grid ${isActive ? 'opacity-20' : ''}`}></div>
-
-                            {/* Glow Effect for Active */}
-                            {isActive && (
-                                <div className="absolute -top-20 -right-20 w-40 h-40 rounded-full bg-white/30 blur-3xl"></div>
-                            )}
 
                             <div className="relative p-6">
                                 {/* Header */}

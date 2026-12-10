@@ -180,21 +180,13 @@ const StoreDashboard = ({
                     return (
                         <div
                             key={card.id}
-                            className={`group relative overflow-hidden rounded-[2.5rem] transition-all duration-700 cursor-pointer
+                            className={`group relative overflow-hidden rounded-[2.5rem] transition-all duration-200 cursor-pointer
                                 ${isActive
-                                    ? `bg-gradient-to-br ${card.gradient} shadow-2xl ${card.glow} scale-[1.05] -translate-y-2 ring-4 ring-emerald-500/10 dark:ring-white/5`
-                                    : 'bg-white/90 dark:bg-slate-900/90 backdrop-blur-3xl border-2 border-slate-100 dark:border-slate-800/50 hover:border-slate-200 dark:hover:border-slate-700 hover:shadow-2xl hover:shadow-slate-200/50 dark:hover:shadow-black/40 hover:-translate-y-2'
+                                    ? `bg-gradient-to-br ${card.gradient} shadow-2xl ${card.glow} scale-[1.03] -translate-y-1 ring-4 ring-emerald-500/10 dark:ring-white/5`
+                                    : 'bg-white dark:bg-slate-900 border-2 border-slate-100 dark:border-slate-800/50 hover:border-slate-200 dark:hover:border-slate-700 hover:shadow-xl hover:-translate-y-1'
                                 }`}
-                            style={{ animationDelay: `${index * 100}ms` }}
                             onClick={() => onFilterChange(card.id)}
                         >
-                            {/* Animated Background Blob for Active */}
-                            {isActive && (
-                                <div className="absolute inset-0 overflow-hidden">
-                                    <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 blur-[80px] rounded-full animate-pulse-slow"></div>
-                                    <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 blur-[60px] rounded-full"></div>
-                                </div>
-                            )}
 
                             <div className="relative p-8 h-full flex flex-col justify-between">
                                 {/* Header */}

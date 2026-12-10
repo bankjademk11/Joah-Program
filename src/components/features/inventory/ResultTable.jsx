@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
 import {
     ChevronLeft, ChevronRight, Search, Download,
@@ -298,13 +298,16 @@ const ResultTable = ({
         return [...newItems, ...results];
     }, [results, optimisticItems]);
 
-    const filteredResults = combinedResults
-        .filter(row => {
-            const matchesSearch =
-                (row.barcode || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.rackLocation || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.itemName || row.masterItemName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.itemName || '').toLowerCase().includes(searchTerm.toLowerCase());
+    const deferredSearchTerm = useDeferredValue(searchTerm);
+
+    const filteredResults = useMemo(() => {
+        const lowerSearch = deferredSearchTerm.toLowerCase();
+        const filtered = combinedResults.filter(row => {
+            const matchesSearch = !lowerSearch ||
+                (row.barcode || '').toLowerCase().includes(lowerSearch) ||
+                (row.rackLocation || '').toLowerCase().includes(lowerSearch) ||
+                (row.itemName || row.masterItemName || '').toLowerCase().includes(lowerSearch) ||
+                (row.itemName || '').toLowerCase().includes(lowerSearch);
             const matchesFilter =
                 filterStatus === 'all' ||
                 (filterStatus === 'odooDiff' && row.odooQty !== undefined && row.odooQty !== null && Number(row.qty) !== Number(row.odooQty)) ||
@@ -313,9 +316,11 @@ const ResultTable = ({
                 (filterStatus === 'zero' && parseFloat(row.qty) === 0) ||
                 (filterStatus === 'hasQty' && parseFloat(row.qty) > 0);
             return matchesSearch && matchesFilter;
-        })
-        .sort((a, b) => {
-            if (!sortConfig.key) return 0;
+        });
+
+        if (!sortConfig.key) return filtered;
+
+        return filtered.sort((a, b) => {
             let valA = a[sortConfig.key];
             let valB = b[sortConfig.key];
 
@@ -331,6 +336,7 @@ const ResultTable = ({
             if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
             return 0;
         });
+    }, [combinedResults, deferredSearchTerm, filterStatus, sortConfig]);
 
     const handleSort = (key) => {
         let direction = 'asc';
@@ -358,7 +364,10 @@ const ResultTable = ({
     const totalPages = Math.ceil(filteredResults.length / itemsPerPage);
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = startIndex + itemsPerPage;
-    const currentResults = filteredResults.slice(startIndex, endIndex);
+    const currentResults = useMemo(
+        () => filteredResults.slice(startIndex, endIndex),
+        [filteredResults, startIndex, endIndex]
+    );
 
     const getStatusHint = (row) => {
         if (!row) return null;
@@ -1342,7 +1351,7 @@ const ResultTable = ({
 
             <div className="space-y-6 animate-fade-in-up">
                 {/* Action Bar */}
-                <div className="glass-card rounded-[2.5rem] p-6 sm:p-8 flex flex-col xl:flex-row gap-6 items-center border-white/50 relative z-50">
+                <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-6 sm:p-8 flex flex-col xl:flex-row gap-6 items-center border border-slate-200/80 dark:border-slate-800 shadow-lg relative z-50">
                     <div className="flex-1 w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                         <div className="relative group">
                             <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 dark:text-slate-600 group-focus-within:text-joah-orange transition-colors" size={18} />
@@ -1518,7 +1527,7 @@ const ResultTable = ({
                 </div>
 
                 {/* Table Area (Premium Modern Style) */}
-                <div className="glass-card rounded-[2.5rem] border-white/50 shadow-2xl shadow-slate-200/50 dark:shadow-black/20 overflow-visible">
+                <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200/80 dark:border-slate-800 shadow-xl shadow-slate-200/50 dark:shadow-black/20 overflow-visible">
                     <div className="overflow-x-auto custom-scrollbar rounded-[2.5rem]">
                         <table className="w-full text-left border-collapse">
                             <thead>
@@ -1717,7 +1726,7 @@ const ResultTable = ({
                                             <tr
                                                 key={row.rowIndex}
                                                 ref={el => rowRefs.current[row.barcode] = el}
-                                                className={`group transition-all duration-500 ${searchTerm === row.barcode ? 'bg-joah-orange/10 ring-2 ring-joah-orange shadow-lg shadow-joah-orange/20 z-10 relative' : 'hover:bg-joah-orange/[0.03] dark:hover:bg-joah-orange/[0.05]'}`}
+                                                className={`group transition-colors duration-150 ${searchTerm === row.barcode ? 'bg-joah-orange/10 ring-2 ring-joah-orange shadow-lg shadow-joah-orange/20 z-10 relative' : 'hover:bg-joah-orange/[0.03] dark:hover:bg-joah-orange/[0.05]'}`}
                                             >
                                                 <td className="px-8 py-6 text-xs font-black text-slate-300 dark:text-slate-700">#{row.rowIndex}</td>
                                                 <td className="px-6 py-6">
@@ -2000,7 +2009,7 @@ const ResultTable = ({
             {/* 🔍 Mini CheckPrice Quick Inspector Modal (Rendered via Portal to avoid scrolling bugs) */}
             {quickPriceProduct && createPortal(
                 <div
-                    className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-fade-in font-lao select-none overflow-y-auto"
+                    className="fixed inset-0 z-[99999] bg-black/80 flex items-center justify-center p-3 sm:p-4 animate-fade-in font-lao select-none overflow-y-auto"
                     onClick={() => setQuickPriceProduct(null)}
                 >
                     <div
@@ -2121,7 +2130,7 @@ const ResultTable = ({
             {/* 🔍 Full-Size Image Lightbox Modal */}
             {zoomImage && quickPriceProduct && createPortal(
                 <div
-                    className="fixed inset-0 z-[100000] bg-black/95 backdrop-blur-2xl flex items-center justify-center p-4 animate-fade-in select-none"
+                    className="fixed inset-0 z-[100000] bg-black/95 flex items-center justify-center p-4 animate-fade-in select-none"
                     onClick={() => setZoomImage(false)}
                 >
                     <button

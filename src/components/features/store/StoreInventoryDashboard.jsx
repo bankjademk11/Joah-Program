@@ -1129,7 +1129,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
     <div className="w-full h-full space-y-4 sm:space-y-8 animate-fade-in-up">
 
       {/* Header */}
-      <div className="flex items-center gap-2 sm:gap-4 bg-white/50 dark:bg-slate-900/50 p-2 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-sm">
+      <div className="flex items-center gap-2 sm:gap-4 bg-white dark:bg-slate-900 p-2 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
 
         <button
           onClick={onBack}

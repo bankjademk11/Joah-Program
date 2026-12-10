@@ -211,7 +211,7 @@ const StoreInventory = ({ onBack, currentUser, isAdmin, initialBranch }) => {
       <div className="space-y-6 animate-fade-in-up">
 
         {/* ===== ACTION BAR ===== */}
-        <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-[40px] rounded-[2rem] sm:rounded-[3rem] p-4 sm:p-6 lg:p-8 flex flex-col xl:flex-row gap-4 sm:gap-8 items-center border-[1.5px] border-white/80 dark:border-slate-800 shadow-[0_20px_60px_-15px_rgba(16,185,129,0.15)] relative z-50">
+        <div className="bg-white dark:bg-slate-900 rounded-[2rem] sm:rounded-[3rem] p-4 sm:p-6 lg:p-8 flex flex-col xl:flex-row gap-4 sm:gap-8 items-center border-[1.5px] border-slate-100 dark:border-slate-800 shadow-lg relative z-50">
 
           {/* Back Button + Title */}
           <div className="flex items-center gap-4 w-full xl:w-auto">

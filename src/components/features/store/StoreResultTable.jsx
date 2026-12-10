@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
 import {
     ChevronLeft, ChevronRight, Search, Download,
@@ -487,6 +487,20 @@ const StoreResultTable = ({
 
     const itemsPerPage = 50;
     const rowRefs = useRef({}); // Store refs for each barcode row
+    const deferredSearchTerm = useDeferredValue(searchTerm);
+
+    // Track md breakpoint (>= 768px) so desktop never mounts hidden mobile cards and vice versa
+    const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+        typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
+    );
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.matchMedia) return;
+        const mq = window.matchMedia('(min-width: 768px)');
+        const onChange = (e) => setIsDesktopViewport(e.matches);
+        setIsDesktopViewport(mq.matches);
+        mq.addEventListener?.('change', onChange);
+        return () => mq.removeEventListener?.('change', onChange);
+    }, []);
 
     // Combine real results with optimistically added items
     // Use Set to prevent duplicates if refresh happens but optimistic state is not cleared yet
@@ -514,12 +528,13 @@ const StoreResultTable = ({
     }, [combinedResults]);
 
     const filteredResults = useMemo(() => {
+        const lowerSearch = deferredSearchTerm.toLowerCase();
         const tempFiltered = combinedResults.filter(row => {
-            const matchesSearch =
-                (row.barcode || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.rackLocation || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.itemName || row.masterItemName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (row.itemName || '').toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesSearch = !lowerSearch ||
+                (row.barcode || '').toLowerCase().includes(lowerSearch) ||
+                (row.rackLocation || '').toLowerCase().includes(lowerSearch) ||
+                (row.itemName || row.masterItemName || '').toLowerCase().includes(lowerSearch) ||
+                (row.itemName || '').toLowerCase().includes(lowerSearch);
             const matchesFilter =
                 filterStatus === 'all' ||
                 (filterStatus === 'odooDiff' && row.odooQty !== undefined && row.odooQty !== null && Number(row.qty) !== Number(row.odooQty)) ||
@@ -569,7 +584,7 @@ const StoreResultTable = ({
             if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [combinedResults, searchTerm, filterStatus, sortConfig, barcodeTotals]);
+    }, [combinedResults, deferredSearchTerm, filterStatus, sortConfig, barcodeTotals]);
 
     const handleSort = useCallback((key) => {
         setSortConfig(prev => ({
@@ -1937,7 +1952,7 @@ const StoreResultTable = ({
 
             <div className="space-y-6 animate-fade-in-up">
                 {/* Action Bar */}
-                <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-[40px] rounded-2xl sm:rounded-[3rem] p-3 sm:p-6 xl:p-8 flex flex-col xl:flex-row gap-3 sm:gap-8 items-stretch xl:items-center border-[1.5px] border-white/80 dark:border-slate-800 shadow-[0_20px_60px_-15px_rgba(16,185,129,0.15)] relative z-50">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[3rem] p-3 sm:p-6 xl:p-8 flex flex-col xl:flex-row gap-3 sm:gap-8 items-stretch xl:items-center border-[1.5px] border-slate-200/80 dark:border-slate-800 shadow-lg relative z-50">
                     <div className="flex-1 w-full grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-6">
                         <div className="relative group">
                             <div className="absolute inset-y-0 left-6 flex items-center pointer-events-none">
@@ -2194,9 +2209,10 @@ const StoreResultTable = ({
                     </div>
                 </div>
 
-                {/* Table Area (Desktop only — hidden on mobile) */}
-                <div className="glass-card rounded-[2.5rem] border-white/50 shadow-2xl shadow-slate-200/50 dark:shadow-black/20 overflow-hidden mt-6">
-                    <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                {/* Table Area (Conditionally mounted by viewport — halves DOM nodes) */}
+                <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200/80 dark:border-slate-800 shadow-xl shadow-slate-200/50 dark:shadow-black/20 overflow-hidden mt-6">
+                    {isDesktopViewport ? (
+                    <div className="overflow-x-auto custom-scrollbar">
                         <table className="w-full text-left border-collapse min-w-[1000px] whitespace-nowrap">
                             <thead>
                                 <tr className="bg-slate-100/80 dark:bg-slate-800/80">
@@ -2691,7 +2707,7 @@ const StoreResultTable = ({
                                                                 if (!isSvlBelowMin && svlWhQty >= orderQty) {
                                                                     // สต็อกสาง SVL > 5 และมีพอ
                                                                     statusBadge = (
-                                                                        <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-black rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shadow-sm animate-pulse">
+                                                                        <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-black rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shadow-sm">
                                                                             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                                                                             ອາໂອ done
                                                                         </span>
@@ -2901,9 +2917,9 @@ const StoreResultTable = ({
                             </tbody>
                         </table>
                     </div>
-
-                    {/* ─── Mobile Card List (md:hidden) ─────────────────────── */}
-                    <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/60">
+                    ) : (
+                    /* ─── Mobile Card List (mounted only on mobile viewport) ─── */
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
                         {isRefreshing ? (
                             Array.from({ length: 5 }).map((_, i) => (
                                 <div key={`m-sk-${i}`} className="p-4 space-y-3 animate-pulse">
@@ -3051,6 +3067,7 @@ const StoreResultTable = ({
                             })
                         )}
                     </div>
+                    )}
 
                     {/* Pagination */}
                     <div className="p-6 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/50">
@@ -3162,7 +3179,7 @@ const StoreResultTable = ({
             {/* 🔍 Mini CheckPrice Quick Inspector Modal (Rendered via Portal to avoid scrolling bugs) */}
             {quickPriceProduct && createPortal(
                 <div
-                    className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-fade-in font-lao select-none overflow-y-auto"
+                    className="fixed inset-0 z-[99999] bg-black/80 flex items-center justify-center p-3 sm:p-4 animate-fade-in font-lao select-none overflow-y-auto"
                     onClick={() => setQuickPriceProduct(null)}
                 >
                     <div
@@ -3283,7 +3300,7 @@ const StoreResultTable = ({
             {/* 🔍 Full-Size Image Lightbox Modal */}
             {zoomImage && quickPriceProduct && createPortal(
                 <div
-                    className="fixed inset-0 z-[100000] bg-black/95 backdrop-blur-2xl flex items-center justify-center p-4 animate-fade-in select-none"
+                    className="fixed inset-0 z-[100000] bg-black/95 flex items-center justify-center p-4 animate-fade-in select-none"
                     onClick={() => setZoomImage(false)}
                 >
                     <button
@@ -3313,7 +3330,7 @@ const StoreResultTable = ({
             {/* 🧹 Manual Reset RO Counts & Orders Modal (Phonthong) */}
             {showResetRoModal && isPhonthong && createPortal(
                 <div
-                    className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-slate-900/75 backdrop-blur-md animate-fade-in"
+                    className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-slate-900/80 animate-fade-in"
                     onClick={() => { if (!isResettingRo) setShowResetRoModal(false); }}
                 >
                     <div

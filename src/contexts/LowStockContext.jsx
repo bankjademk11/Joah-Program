@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { supabase } from '../utils/supabaseClient';
@@ -573,8 +573,9 @@ export function LowStockProvider({ children }) {
     const [viewingBranch, setViewingBranch] = useState(localStorage.getItem('joah_branch_id') || 'ຕະຫຼາດລາວ');
 
     // Filter ONLY items where store qty === 0 AND warehouse/DC qty > 0
-    const refillableItems = lowStockItems.filter(
-        (item) => item.qty === 0 && item.warehouseQty > 0
+    const refillableItems = useMemo(
+        () => lowStockItems.filter((item) => item.qty === 0 && item.warehouseQty > 0),
+        [lowStockItems]
     );
 
     // 🔑 useRefs so the interval ALWAYS reads the LATEST values (fixes stale closure)
@@ -691,20 +692,31 @@ export function LowStockProvider({ children }) {
         setLowStockItems(alerts);
     }, []);
 
+    const contextValue = useMemo(
+        () => ({
+            lowStockItems,
+            refillableItems,
+            isRefillPopupOpen,
+            dismissRefillPopup,
+            triggerRefillPopupManually,
+            updateLowStock,
+            exportLowStockToExcel,
+            exportNegativeStockReportForGM,
+            viewingBranch,  // ✅ สาขาที่กำลังดูอยู่จริง (ไม่ใช่ login branch)
+        }),
+        [
+            lowStockItems,
+            refillableItems,
+            isRefillPopupOpen,
+            dismissRefillPopup,
+            triggerRefillPopupManually,
+            updateLowStock,
+            viewingBranch,
+        ]
+    );
+
     return (
-        <LowStockContext.Provider
-            value={{
-                lowStockItems,
-                refillableItems,
-                isRefillPopupOpen,
-                dismissRefillPopup,
-                triggerRefillPopupManually,
-                updateLowStock,
-                exportLowStockToExcel,
-                exportNegativeStockReportForGM,
-                viewingBranch,  // ✅ สาขาที่กำลังดูอยู่จริง (ไม่ใช่ login branch)
-            }}
-        >
+        <LowStockContext.Provider value={contextValue}>
             {children}
         </LowStockContext.Provider>
     );
