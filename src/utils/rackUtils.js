@@ -38,6 +38,12 @@ const MEGAMALL_ALL_RACKS = (() => {
     return all;
 })();
 
+// ໂລຫຼັງຮ້ານ SV (Warehouse Racks) SV001-SV045 ສຳລັບສາຂາ ສົມຫວັງ (ໃຊ້ເກັບເຄື່ອງໄດ້ທຸກ Category)
+export const SV_WAREHOUSE_RACKS = Array.from(
+    { length: 45 },
+    (_, i) => `SV${String(i + 1).padStart(3, '0')}`
+);
+
 
 const BRANCH_RACK_RULES = {
     // ══════════════════════════════════════════════
@@ -357,6 +363,27 @@ const BRANCH_RACK_RULES = {
         return mgmMap;
     })(),
 
+    // ══════════════════════════════════════════════
+    // ສົມຫວັງ — Back Warehouse Rack Layout (SV001 → SV045, All Categories)
+    // Similar to PSN floor/warehouse racks (PSN001-PSN045) with SV prefix
+    // ══════════════════════════════════════════════
+    'ສົມຫວັງ': (() => {
+        const svMap = {};
+        const rule = [{ zones: SV_WAREHOUSE_RACKS, maxLevel: 0, format: 'exact', label: 'SV001 → SV045' }];
+
+        const categories = [
+            'KITCHEN', 'STATIONERY', 'STATIONARY', 'STORAGE', 'INTERIOR', 'TOY', 'TOYS',
+            'FASHION', 'BEAUTY', 'SPORT', 'SPORTS', 'CLEANING', 'CLEANING/BATH',
+            'TOOL', 'TOOL/DIGITAL', 'FOOD', 'FLOOR'
+        ];
+
+        categories.forEach(cat => {
+            svMap[cat] = rule;
+        });
+
+        return svMap;
+    })(),
+
     'ເທຣນນິ້ງ (Training)': (() => {
         const trMap = {};
         const rule = [
@@ -388,6 +415,9 @@ const resolveBranchId = (branchId) => {
     if (BRANCH_RACK_RULES[branchId]) return branchId;
 
     if (branchId.includes('ເທຣນ') || branchId.includes('ເທຮນ') || branchId.toLowerCase().includes('training')) return 'ເທຣນນິ້ງ (Training)';
+
+    const normalized = String(branchId).trim().toUpperCase();
+    if (normalized === 'SV' || normalized.includes('SOMVANG') || branchId.includes('ສົມຫວັງ')) return 'ສົມຫວັງ';
 
     // Try matching by prefix (e.g. 'ໂພນສີນວນ A' → 'ໂພນສີນວນ')
     const keys = Object.keys(BRANCH_RACK_RULES);
