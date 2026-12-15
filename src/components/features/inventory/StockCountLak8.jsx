@@ -183,6 +183,11 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
   const [duplicateAlertData, setDuplicateAlertData] = useState(null);
   const [isLoadingDuplicateInfo, setIsLoadingDuplicateInfo] = useState(false);
 
+  // ─── Missing Master Data Warning Modal State (Anti-Bogus Barcode) ──
+  const [missingMasterAlert, setMissingMasterAlert] = useState(null);
+  const masterCheckCacheRef = useRef(new Map());
+  const approvedMissingBarcodesRef = useRef(new Set());
+
   const inputRef = useRef(null);
   const manualQtyInputRef = useRef(null);
   const lastScannedBarcodeRef = useRef(null);
@@ -985,8 +990,50 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
     return found?.name || found?.item_name || null;
   };
 
+  const checkBarcodeInMasterData = async (code) => {
+    if (!code) return true;
+    if (masterCheckCacheRef.current.has(code)) {
+      return masterCheckCacheRef.current.get(code);
+    }
+
+    if (Array.isArray(masterData) && masterData.length > 0) {
+      const localMatch = masterData.some(
+        (m) => String(m.barcode || m.Barcode || m.item_code || '').trim() === code
+      );
+      if (localMatch) {
+        masterCheckCacheRef.current.set(code, true);
+        return true;
+      }
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('master_data')
+        .select('barcode')
+        .eq('barcode', code)
+        .limit(1);
+
+      if (error) {
+        console.warn('[MasterData Check Warning]', error.message);
+        return true; // Fail-open on network error so valid scans aren't falsely blocked
+      }
+
+      const exists = Array.isArray(data) && data.length > 0;
+      masterCheckCacheRef.current.set(code, exists);
+      return exists;
+    } catch (err) {
+      console.warn('[MasterData Check Exception]', err?.message);
+      return true;
+    }
+  };
+
   // ─── 2. PROCESS SCAN & UPSERT ─────────────────────────────────────
-  const processScanCode = async (codeToScan, clearInput = true, forceConfirmDuplicate = false) => {
+  const processScanCode = async (
+    codeToScan,
+    clearInput = true,
+    forceConfirmDuplicate = false,
+    forceConfirmMissingMaster = false
+  ) => {
     const code = codeToScan.trim();
     if (!code) return;
 
@@ -1002,6 +1049,31 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
     }
 
     const addAmount = scanModeRef.current === 'count' ? 1 : Math.max(1, Number(manualQtyRef.current) || 1);
+
+    // 🛡️ Anti-Bogus Barcode Guard: Check if barcode exists in master_data before counting
+    if (!forceConfirmMissingMaster && !approvedMissingBarcodesRef.current.has(code)) {
+      const existsInMaster = await checkBarcodeInMasterData(code);
+      if (!existsInMaster) {
+        // Play distinct warning beep
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(340, ctx.currentTime);
+          osc.frequency.setValueAtTime(260, ctx.currentTime + 0.12);
+          osc.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.28);
+        } catch (e) { }
+
+        setMissingMasterAlert({
+          barcode: code,
+          addAmount,
+          clearInput
+        });
+        return;
+      }
+    }
 
     // ⚠️ In Manual Mode (✏️ ພິມຈຳນວນ), check if barcode was already counted in this session
     if (scanModeRef.current === 'manual' && !forceConfirmDuplicate) {
@@ -3450,12 +3522,116 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
                   onClick={() => {
                     const { barcode, clearInput } = duplicateAlertData;
                     setDuplicateAlertData(null);
-                    processScanCode(barcode, clearInput, true);
+                    processScanCode(barcode, clearInput, true, true);
                   }}
                   className="py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-sm shadow-lg shadow-emerald-200 transition cursor-pointer active:scale-95 flex items-center justify-center gap-1.5"
                 >
                   <Check size={18} />
                   <span>ຢືນຢັນເພີ່ມ (+{duplicateAlertData.addAmount})</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MISSING MASTER_DATA WARNING MODAL (ANTI-BOGUS BARCODE) ─── */}
+      {missingMasterAlert && (
+        <div
+          className="fixed inset-0 z-[100001] bg-slate-950/75 flex items-center justify-center p-4 font-lao"
+          onClick={() => {
+            setMissingMasterAlert(null);
+            setBarcodeInput('');
+            setTimeout(() => {
+              if (inputRef.current) inputRef.current.focus();
+            }, 50);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-3xl shadow-2xl border-2 border-rose-200 overflow-hidden"
+          >
+            {/* Warning Header */}
+            <div className="px-6 py-4 bg-gradient-to-r from-rose-600 to-red-600 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                  <AlertCircle size={22} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black leading-tight">
+                    ບໍ່ພົບບາໂຄດໃນ Master Data!
+                  </h3>
+                  <p className="text-[11px] text-rose-100 font-bold mt-0.5">
+                    ລະບົບປ້ອງກັນບາໂຄດຜິດ / ບາໂຄດມົ້ວ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMissingMasterAlert(null);
+                  setBarcodeInput('');
+                  setTimeout(() => {
+                    if (inputRef.current) inputRef.current.focus();
+                  }, 50);
+                }}
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 space-y-4">
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-1">
+                <div className="text-[11px] font-bold text-rose-500 uppercase tracking-wider flex items-center justify-center gap-1.5">
+                  <Barcode size={14} />
+                  <span>ບາໂຄດທີ່ສະແກນ</span>
+                </div>
+                <div className="text-2xl font-black font-mono text-rose-700 tracking-wider break-all">
+                  {missingMasterAlert.barcode}
+                </div>
+                <div className="text-xs font-bold text-slate-500 pt-1">
+                  ຈຳນວນທີ່ຈະຮັບເຂົ້າ:{' '}
+                  <span className="font-mono font-black text-rose-600">
+                    +{missingMasterAlert.addAmount.toLocaleString()} QTY
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold leading-relaxed">
+                ⚠️ ບາໂຄດນີ້<strong>ບໍ່ມີຂໍ້ມູນໃນໄຟລ໌ Master Data</strong> ຂອງລະບົບ (ອາດຈະສະແກນຜິດ ຫຼື ເປັນບາໂຄດມົ້ວ).
+                <br />
+                ທ່ານແນ່ໃຈວ່າຕ້ອງການຮັບເຂົ້າ ຫຼື ບໍ່?
+              </div>
+
+              {/* Action Buttons */}
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMissingMasterAlert(null);
+                    setBarcodeInput('');
+                    setTimeout(() => {
+                      if (inputRef.current) inputRef.current.focus();
+                    }, 50);
+                  }}
+                  className="py-3 px-4 rounded-2xl border-2 border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-sm transition cursor-pointer active:scale-95"
+                >
+                  ❌ ຍົກເລີກ (ບໍ່ຮັບເຂົ້າ)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { barcode, clearInput } = missingMasterAlert;
+                    approvedMissingBarcodesRef.current.add(barcode);
+                    setMissingMasterAlert(null);
+                    processScanCode(barcode, clearInput, false, true);
+                  }}
+                  className="py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-black text-sm shadow-lg shadow-orange-200 transition cursor-pointer active:scale-95 flex items-center justify-center gap-1.5"
+                >
+                  <Check size={18} />
+                  <span>ຢືນຢັນຮັບເຂົ້າ (+{missingMasterAlert.addAmount})</span>
                 </button>
               </div>
             </div>
