@@ -44,6 +44,7 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
   const [scope, setScope] = useState('both'); // 'both' | 'warehouse' | 'store'
   const [loading, setLoading] = useState(false);
   const [rawData, setRawData] = useState([]);
+  const [masterWhitelistedSet, setMasterWhitelistedSet] = useState(() => new Set());
   const [filterType, setFilterType] = useState('all_issues'); // 'all_issues' | 'not_13' | 'contains_non_digits' | 'empty' | 'valid'
   const [searchKeyword, setSearchKeyword] = useState('');
   const [copied, setCopied] = useState(false);
@@ -250,6 +251,37 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
         });
       }
 
+      // 4. Master Data Auto-Whitelist:
+      // Any non-empty barcode that would otherwise be flagged (length != 13 or non-numeric)
+      // is checked against public.master_data; if found, it passes as valid automatically.
+      const candidateBadBarcodes = [...new Set(
+        combined
+          .map(i => i.barcode)
+          .filter(code => code && (code.length !== 13 || /\D/.test(code)))
+      )];
+
+      const matchedInMaster = new Set();
+      if (candidateBadBarcodes.length > 0) {
+        try {
+          const CHUNK = 200;
+          for (let i = 0; i < candidateBadBarcodes.length; i += CHUNK) {
+            const slice = candidateBadBarcodes.slice(i, i + CHUNK);
+            const { data: mdRows, error: mdErr } = await supabase
+              .from('master_data')
+              .select('barcode')
+              .in('barcode', slice);
+            if (!mdErr && Array.isArray(mdRows)) {
+              mdRows.forEach(r => {
+                if (r.barcode) matchedInMaster.add(String(r.barcode).trim());
+              });
+            }
+          }
+        } catch (mdLookupErr) {
+          console.warn('[BarcodeInspector] master_data whitelist lookup warning:', mdLookupErr);
+        }
+      }
+
+      setMasterWhitelistedSet(matchedInMaster);
       setRawData(combined);
     } catch (err) {
       console.error('Error loading inventory data:', err);
@@ -280,8 +312,10 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
       // Flag placeholder names ('new item', 'n/a', or empty)
       const isNewItemName = trimmedName === 'new item';
       const isPlaceholderName = !trimmedName || isNewItemName || trimmedName === 'n/a';
+      const isInMasterData = Boolean(code && masterWhitelistedSet.has(code));
 
-      if (isPlaceholderName) {
+      // Rule: If barcode exists in master_data, auto-pass even if != 13 digits or non-numeric
+      if (isPlaceholderName && !isInMasterData) {
         if (!code || code === '') {
           issues.push({ code: 'EMPTY', label: 'ບໍ່ມີບາໂຄ້ດ (ວ່າງເປົ່າ / ຫວ່າງ)' });
         } else {
@@ -307,13 +341,18 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
         ...item,
         isNewItemName,
         isPlaceholderName,
-        isWhitelisted: !isPlaceholderName,
+        isInMasterData,
+        isWhitelisted: !isPlaceholderName || isInMasterData,
         issues,
         isValid,
-        issueSummary: issues.length > 0 ? issues.map(i => i.label).join(' • ') : 'ປົກກະຕິ (ສິນຄ້າມີຊື່ແທ້)'
+        issueSummary: issues.length > 0
+          ? issues.map(i => i.label).join(' • ')
+          : isInMasterData
+            ? 'ປົກກະຕິ (ພົບໃນ Master Data — ຜ່ານອັດຕະໂນມັດ)'
+            : 'ປົກກະຕິ (ສິນຄ້າມີຊື່ແທ້)'
       };
     });
-  }, [rawData]);
+  }, [rawData, masterWhitelistedSet]);
 
   // Filtered List
   const filteredList = useMemo(() => {
@@ -1415,9 +1454,11 @@ export default function BarcodeIntegrityInspector({ onBack, defaultBranch = 'ໂ
                           <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
                             <CheckCircle2 size={12} />
                             <span>
-                              {item.isWhitelisted && item.barcode.length !== 13
-                                ? 'ສິນຄ້າມີຊື່ແທ້ (ບາໂຄ້ດສະເພາະ)'
-                                : 'ປົກກະຕິ (ຖືກຕ້ອງ 13 ຫຼັກ)'}
+                              {item.isInMasterData
+                                ? 'ພົບໃນ Master Data (ຜ່ານອັດຕະໂນມັດ)'
+                                : item.isWhitelisted && (item.barcode.length !== 13 || /\D/.test(item.barcode))
+                                  ? 'ສິນຄ້າມີຊື່ແທ້ (ບາໂຄ້ດສະເພາະ)'
+                                  : 'ປົກກະຕິ (ຖືກຕ້ອງ 13 ຫຼັກ)'}
                             </span>
                           </span>
                         ) : (
