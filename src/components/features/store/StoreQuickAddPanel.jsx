@@ -230,8 +230,8 @@ const QuickAddPanel = ({
                         .eq('barcode', barcode);
 
                     if (!error && dbItems && dbItems.length > 0) {
-                        // Priority: ຕະຫຼາດລາວ
-                        masterItem = dbItems.find(i => i.branch_id === 'ຕະຫຼາດລາວ') || dbItems[0];
+                        // Priority: ໂພນສີນວນ (Global Master Data catalog)
+                        masterItem = dbItems.find(i => i.branch_id === 'ໂພນສີນວນ') || dbItems[0];
                     }
                 }
 

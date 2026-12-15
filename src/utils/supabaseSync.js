@@ -2,27 +2,9 @@ import { supabase } from './supabaseClient';
 const PSN_BRANCHES = ['ໂພນສີນວນ'];
 const isPSN = (branch) => branch === 'ໂພນສີນວນ';
 
-// ຕະຫຼາດລາວ becomes the Global Master Data source for all branches (Except specialized one if needed).
-// ວັງຊາຍ, ໂພນສີນວນ, ສີວິໄລ will all share master_data with ຕະຫຼາດລາວ.
-export const normalizeMasterBranch = (branch) => {
-    // ສົມຫວັງ (SV) ດຶງ master_data ຈາກ 'ໂພນສີນວນ' (ທີ່ມີຂໍ້ມູນສິນຄ້າກາງ 19,367 ລາຍການ)
-    // ໂດຍບໍ່ກະທົບການເຮັດວຽກຂອງສາຂາອື່ນໆ
-    if (branch === 'ສົມຫວັງ' || branch === 'SV') {
-        return 'ໂພນສີນວນ';
-    }
-    if (
-        branch === 'ຕະຫຼາດລາວ' ||
-        branch === 'ວັງຊາຍ' ||
-        branch?.startsWith('ໂພນສີນວນ') ||
-        branch === 'ສີວິໄລ' ||
-        branch?.includes('ເທຣນ') ||
-        branch?.includes('ເທຮນ') ||
-        branch?.toLowerCase().includes('training')
-    ) {
-        return 'ຕະຫຼາດລາວ';
-    }
-    return 'ສີວິໄລ';
-};
+// ໂພນສີນວນ is the single Global Master Data catalog for all branches (both warehouse & store).
+// Stock tables (location_inventory, store_inventory, history, odoo_stocks, dc) remain strictly per-branch.
+export const normalizeMasterBranch = () => 'ໂພນສີນວນ';
 
 const applyBranchFilter = (query, branch) => query.eq('branch_id', branch);
 
