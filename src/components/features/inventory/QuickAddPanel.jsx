@@ -460,20 +460,20 @@ const QuickAddPanel = ({
             />
 
             {/* Container for Side-by-Side Layout */}
-            <div className="relative z-10 flex items-start gap-4 max-h-[90vh] px-3 sm:px-0 w-full sm:w-auto justify-center">
+            <div className="relative z-10 flex items-start gap-4 max-h-[86vh] px-3 sm:px-0 w-full sm:w-auto justify-center">
 
                 {/* Compact Modal (Matched EditPanel Style + Master Data Status Accent) */}
                 <div
                     style={{
                         width: '100%',
-                        maxWidth: '520px',
+                        maxWidth: '480px',
                         backgroundColor: 'white',
                         borderRadius: '12px',
                         display: 'flex',
                         flexDirection: 'column',
                         overflow: 'hidden',
                     }}
-                    className={`dark:!bg-slate-900 shadow-xl transition-colors ${
+                    className={`max-h-[86vh] dark:!bg-slate-900 shadow-xl transition-colors ${
                         showMissingMasterWarning
                             ? 'border-2 border-rose-500 dark:border-rose-500'
                             : showLinkedMasterState
@@ -567,7 +567,7 @@ const QuickAddPanel = ({
                     </div>
 
                     {/* Compact Content */}
-                    <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 custom-scrollbar">
 
                         {/* STATE 1: Checking Master Data */}
                         {isCheckingMaster && quickAddForm.barcode_no && (
@@ -1193,7 +1193,7 @@ const QuickAddPanel = ({
                     </div>
 
                     {/* Compact Footer */}
-                    <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30 grid grid-cols-2 gap-3 flex-shrink-0">
+                    <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30 grid grid-cols-2 gap-3 flex-shrink-0">
                         <button
                             onClick={onClose}
                             disabled={isSaving}
