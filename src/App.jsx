@@ -2590,7 +2590,7 @@ function AppContent() {
           }}
         />
       </div>
-      {user && <JoiWidget currentUser={user} />}
+      {user && step === 'upload' && <JoiWidget currentUser={user} />}
       <RefillAlertModal />
     </ToastProvider>
   );

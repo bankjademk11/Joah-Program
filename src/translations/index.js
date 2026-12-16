@@ -198,7 +198,7 @@ const translations = {
             pleaseAddMaster: 'ກະລຸນາເພີ່ມຂໍ້ມູນໃນ "Product Manager" ກ່ອນ.',
             save: 'ເພີ່ມເຂົ້າ Inventory',
             saving: 'ກຳລັງເພີ່ມ...',
-            cancel: 'ຍົกເລີກ'
+            cancel: 'ຍົກເລີກ'
         },
         // Reasons Options (Shared)
         reasons: {

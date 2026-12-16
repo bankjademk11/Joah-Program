@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Edit2, Database, MapPin, Info, User, Save, Loader2, Eye, AlertTriangle, CheckCircle, ChevronDown, ChevronRight, CornerDownRight, Sparkles, RefreshCw, ScanLine } from 'lucide-react';
+import { X, Plus, Edit2, Database, MapPin, Info, User, Save, Loader2, Eye, AlertTriangle, CheckCircle, ChevronDown, ChevronRight, CornerDownRight, Sparkles, RefreshCw, ScanLine, Link2, ShieldAlert } from 'lucide-react';
 import { supabase } from '../../../utils/supabaseClient';
 import { getStoreRackSuggestions, getStoreBranchCategories, validateStoreRack } from '../../../utils/storeRackUtils';
 import LocationInspector from '../inventory/LocationInspector';
@@ -38,9 +38,23 @@ const QuickAddPanel = ({
     const [locationSearch, setLocationSearch] = useState('');
     const [showLocationScanner, setShowLocationScanner] = useState(false); // 🆕 Scanner for locations
     const [dcQty, setDcQty] = useState(0); // 🆕 DC Qty state
+    // Master Data Link & Anti-Bogus Warning States
+    const [isCheckingMaster, setIsCheckingMaster] = useState(false);
+    const [masterLinkInfo, setMasterLinkInfo] = useState(null);
+    const [confirmUnlinkedSave, setConfirmUnlinkedSave] = useState(false);
+    const warnedMissingBarcodeRef = useRef('');
     // Reason Logic
     const [selectedReasonOption, setSelectedReasonOption] = useState(t('reasons.firstTimeRecord') || '');
     const [otherReasonText, setOtherReasonText] = useState('');
+
+    const formatMasterSourceLabel = (source) => {
+        if (!source) return 'Master Catalog';
+        const s = String(source).trim();
+        if (s === 'odoo_import') return 'Odoo Catalog';
+        if (s.toUpperCase() === 'TECHNOHUB') return 'TECHNOHUB';
+        if (s.toLowerCase().includes('mr_kim')) return 'Mr.Kim Catalog';
+        return s;
+    };
 
     // Ensure onSave uses latest function to prevent stale closure on Enter key submission
     const latestOnSave = useRef(onSave);
@@ -54,12 +68,17 @@ const QuickAddPanel = ({
     };
 
     const handleSaveClick = () => {
-        if (isSaving) return;
+        if (isSaving || isCheckingMaster) return;
 
         // Validation Checks
         if (!quickAddForm.barcode_no) {
             playErrorSound();
             alert("ກະລຸນາສະແກນບາໂຄດກ່ອນ (Please scan barcode)");
+            return;
+        }
+        if (!isFoundInMaster && !confirmUnlinkedSave) {
+            playErrorSound();
+            alert("⚠️ ບາໂຄດນີ້ບໍ່ມີໃນ Master Data!\nກະລຸນາກວດສອບສິນຄ້າຕົວຈິງ ແລະ ຕິກຊ່ອງຢືນຢັນສີແດງດ້ານເທິງກ່ອນບັນທຶກ");
             return;
         }
         if (!quickAddForm.qty || parseFloat(quickAddForm.qty) <= 0) {
@@ -99,6 +118,11 @@ const QuickAddPanel = ({
         }
     };
 
+    const handleSaveClickRef = useRef(handleSaveClick);
+    useEffect(() => {
+        handleSaveClickRef.current = handleSaveClick;
+    });
+
     // Handle Global Keyboard Events (Enter & Arrows)
     useEffect(() => {
         const handleGlobalKeys = (e) => {
@@ -129,14 +153,14 @@ const QuickAddPanel = ({
                 } else if (focusedStep === 'rack' && !dropdownOpen) {
                     // Final Save
                     e.preventDefault();
-                    handleSaveClick();
+                    handleSaveClickRef.current();
                 }
             }
         };
 
         document.addEventListener('keydown', handleGlobalKeys);
         return () => document.removeEventListener('keydown', handleGlobalKeys);
-    }, [isOpen, isSaving, focusedStep, quickAddForm, selectedReasonOption, otherReasonText, dropdownOpen, setQuickAddForm]);
+    }, [isOpen, isSaving, focusedStep, quickAddForm.rack_location, dropdownOpen, setQuickAddForm]);
 
     useEffect(() => {
         if (selectedReasonOption === 'Other') {
@@ -183,6 +207,10 @@ const QuickAddPanel = ({
             setViewingCategories(false); // Reset View
             setLocalInspectedLocation(null); // Reset Local Inspector
             setShowLocationScanner(false); // 🆕 Reset scanner
+            setIsCheckingMaster(false);
+            setMasterLinkInfo(null);
+            setConfirmUnlinkedSave(false);
+            warnedMissingBarcodeRef.current = '';
         }
     }, [isOpen, t]);
 
@@ -208,80 +236,125 @@ const QuickAddPanel = ({
         }
     }, [locationSearch, dropdownOpen, setQuickAddForm]);
 
-    // ⚡ OPTIMIZED: On-Demand Master Data Search
+    // ⚡ OPTIMIZED: On-Demand Master Data Search (Global 'ໂພນສີນວນ' priority + clear link metadata)
     useEffect(() => {
+        if (!isOpen || !quickAddForm.barcode_no) {
+            setIsCheckingMaster(false);
+            setMasterLinkInfo(null);
+            return;
+        }
+
+        const barcode = String(quickAddForm.barcode_no).trim();
+        setConfirmUnlinkedSave(false);
+
+        if (barcode.length < 2) {
+            setIsCheckingMaster(false);
+            return;
+        }
+
+        let cancelled = false;
+
+        // 1. Check local masterData immediately if available (zero latency)
+        const localMasterItem = Array.isArray(masterData) && masterData.length > 0
+            ? masterData.find(m => String(m.barcode || m.Barcode || m['Barcode No.'] || '').trim() === barcode)
+            : null;
+
+        if (localMasterItem) {
+            setIsFoundInMaster(true);
+            setIsCheckingMaster(false);
+            const itemNameValue = localMasterItem.product_name_la || localMasterItem.item_name || localMasterItem['Product Name(LA)'] || localMasterItem['Item Name'] || '';
+            const cat1Value = localMasterItem.category_1 || localMasterItem['CATEGORIES 1'] || localMasterItem['Category 1'] || '';
+            const cat2Value = localMasterItem.category_2 || localMasterItem['CATEGORIES 2'] || localMasterItem['Category 2'] || '';
+
+            setMasterLinkInfo({
+                branchId: localMasterItem.branch_id || 'ໂພນສີນວນ',
+                source: localMasterItem.source || null
+            });
+            setQuickAddForm(prev => ({
+                ...prev,
+                item_name: String(itemNameValue || prev.item_name || '').trim(),
+                category_1_actual: String(cat1Value).trim(),
+                category_2_actual: String(cat2Value).trim()
+            }));
+        } else {
+            setIsCheckingMaster(true);
+        }
+
         const lookupBarcode = async () => {
-            if (!isOpen || !quickAddForm.barcode_no) return;
-
-            const barcode = String(quickAddForm.barcode_no).trim();
-            if (barcode.length < 3) return; // Don't search too early
-
             try {
-                // 1. ลองหาใน local masterData ก่อน (ถ้ามีโหลดมาแล้ว)
-                let masterItem = masterData.find(m =>
-                    String(m.barcode || m.Barcode || m['Barcode No.'] || '').trim() === barcode
-                );
+                // 2. Query Supabase master_data directly (authoritative Global Master Data 'ໂພນສີນວນ')
+                const { data: dbItems, error } = await supabase
+                    .from('master_data')
+                    .select('barcode, product_name_la, item_name, category_1, category_2, branch_id, source')
+                    .eq('barcode', barcode);
 
-                // 2. ถ้าไม่เจอ ให้ถาม Database โดยตรง (แม่นยำที่สุด)
-                if (!masterItem) {
-                    const { data: dbItems, error } = await supabase
-                        .from('master_data')
-                        .select('barcode, product_name_la, item_name, category_1, category_2, branch_id')
-                        .eq('barcode', barcode);
+                if (cancelled) return;
 
-                    if (!error && dbItems && dbItems.length > 0) {
-                        // Priority: ໂພນສີນວນ (Global Master Data catalog)
-                        masterItem = dbItems.find(i => i.branch_id === 'ໂພນສີນວນ') || dbItems[0];
-                    }
+                let masterItem = localMasterItem;
+                if (!error && dbItems && dbItems.length > 0) {
+                    // Priority: ໂພນສີນວນ (Global Master Data catalog)
+                    masterItem = dbItems.find(i => i.branch_id === 'ໂພນສີນວນ') || dbItems[0];
                 }
 
-                // 🔍 DEBUG
-                console.group(`%c[QuickAdd] Master Lookup: "${barcode}"`, 'color: #10b981; font-weight: bold;');
                 if (masterItem) {
-                    console.log('✅ Found:', masterItem);
                     setIsFoundInMaster(true);
-                    const itemNameValue = masterItem.item_name || masterItem.product_name_la || masterItem['Product Name(LA)'] || masterItem['Item Name'] || '';
+                    setMasterLinkInfo({
+                        branchId: masterItem.branch_id || 'ໂພນສີນວນ',
+                        source: masterItem.source || null
+                    });
+                    const itemNameValue = masterItem.product_name_la || masterItem.item_name || masterItem['Product Name(LA)'] || masterItem['Item Name'] || '';
                     const cat1Value = masterItem.category_1 || masterItem['CATEGORIES 1'] || masterItem['Category 1'] || '';
                     const cat2Value = masterItem.category_2 || masterItem['CATEGORIES 2'] || masterItem['Category 2'] || '';
 
                     setQuickAddForm(prev => ({
                         ...prev,
-                        item_name: String(itemNameValue).trim(),
+                        item_name: String(itemNameValue || prev.item_name || '').trim(),
                         category_1_actual: String(cat1Value).trim(),
                         category_2_actual: String(cat2Value).trim()
                     }));
                 } else {
-                    console.warn('❌ Not found in database');
                     setIsFoundInMaster(false);
+                    setMasterLinkInfo(null);
                     setQuickAddForm(prev => ({
                         ...prev,
                         // Only clear item_name if it wasn't pre-filled from Inbox (preserve Inbox product name)
                         item_name: prev.item_name || '',
                         category_1_actual: '',
-                        category_2_actual: '',
-                        // NOTE: Do NOT reset qty or rack_location here — they may be pre-filled from inbox flow
+                        category_2_actual: ''
                     }));
-                }
-                console.groupEnd();
 
-                // 3. 🆕 Fetch DC Qty
+                    if (warnedMissingBarcodeRef.current !== barcode) {
+                        warnedMissingBarcodeRef.current = barcode;
+                        playErrorSound();
+                    }
+                }
+
+                // 3. Fetch DC Qty
                 const { data: dcData } = await supabase
                     .from('table_dc_stock')
                     .select('qty')
                     .eq('barcode', barcode)
                     .eq('branch_id', currentBranch || localStorage.getItem('joah_branch_id') || 'ຕະຫຼາດລາວ')
                     .maybeSingle();
-                setDcQty(dcData?.qty || 0);
 
+                if (!cancelled) {
+                    setDcQty(dcData?.qty || 0);
+                }
             } catch (err) {
                 console.error('Master Lookup Error:', err);
+            } finally {
+                if (!cancelled) {
+                    setIsCheckingMaster(false);
+                }
             }
         };
 
-        const timeoutId = setTimeout(lookupBarcode, 300); // Debounce to prevent too many requests
-        return () => clearTimeout(timeoutId);
+        lookupBarcode();
 
-    }, [quickAddForm.barcode_no, isOpen, masterData, setIsFoundInMaster, setQuickAddForm]);
+        return () => {
+            cancelled = true;
+        };
+    }, [quickAddForm.barcode_no, isOpen, masterData, currentBranch, setIsFoundInMaster, setQuickAddForm]);
 
 
     // Lock body scroll
@@ -347,8 +420,11 @@ const QuickAddPanel = ({
         ? validateStoreRack(quickAddForm.rack_location, quickAddForm.category_1_actual, currentBranch)
         : true; // Default true if no data yet
 
+    const showMissingMasterWarning = !isCheckingMaster && !isFoundInMaster && Boolean(quickAddForm.barcode_no);
+    const showLinkedMasterState = !isCheckingMaster && isFoundInMaster && Boolean(quickAddForm.barcode_no);
+
     const panelPortal = createPortal(
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-0 sm:p-4 bg-black/40">
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-0 sm:p-4 bg-black/50 font-lao">
             {/* Simple Backdrop */}
             <div
                 className="absolute inset-0"
@@ -358,24 +434,65 @@ const QuickAddPanel = ({
             {/* Container for Side-by-Side Layout */}
             <div className="relative z-10 flex items-start gap-4 w-full h-full sm:w-auto sm:h-auto sm:max-h-[90vh]">
 
-                {/* Compact Modal (Matched EditPanel Style) */}
+                {/* Compact Modal (Matched EditPanel Style + Master Data Status Accent) */}
                 <div
-                    className="w-full h-full sm:h-auto max-h-full sm:max-h-[90vh] sm:max-w-[520px] bg-white dark:bg-slate-900 rounded-none sm:rounded-xl shadow-none sm:shadow-md flex flex-col overflow-hidden border-0 sm:border border-slate-200 dark:border-slate-800"
+                    className={`w-full h-full sm:h-auto max-h-full sm:max-h-[90vh] sm:max-w-[520px] bg-white dark:bg-slate-900 rounded-none sm:rounded-xl shadow-none sm:shadow-xl flex flex-col overflow-hidden transition-colors ${
+                        showMissingMasterWarning
+                            ? 'border-0 sm:border-2 border-rose-500 dark:border-rose-500'
+                            : showLinkedMasterState
+                                ? 'border-0 sm:border border-emerald-300 dark:border-emerald-800'
+                                : 'border-0 sm:border border-slate-200 dark:border-slate-800'
+                    }`}
                 >
-                    {/* Minimal Header */}
-                    <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
-                        <div className="flex items-center gap-3">
-                            <div className="p-2 rounded-lg bg-emerald-500 text-white shadow-sm">
-                                <Plus size={18} />
+                    {/* Top Status Accent Bar */}
+                    <div
+                        className={`h-1.5 w-full flex-shrink-0 ${
+                            isCheckingMaster
+                                ? 'bg-slate-300 dark:bg-slate-700 animate-pulse'
+                                : showMissingMasterWarning
+                                    ? 'bg-rose-600'
+                                    : 'bg-emerald-500'
+                        }`}
+                    />
+
+                    {/* Header with Master Link Indicator */}
+                    <div
+                        className={`flex items-center justify-between px-5 py-3.5 border-b flex-shrink-0 transition-colors ${
+                            showMissingMasterWarning
+                                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                        }`}
+                    >
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div
+                                className={`p-2 rounded-lg text-white shadow-sm flex-shrink-0 ${
+                                    showMissingMasterWarning ? 'bg-rose-600' : 'bg-emerald-600'
+                                }`}
+                            >
+                                {showMissingMasterWarning ? <ShieldAlert size={18} /> : <Plus size={18} />}
                             </div>
-                            <div>
-                                <h3 className="text-lg font-bold text-slate-800 dark:text-white">{t('quickAdd.title')}</h3>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white leading-tight">
+                                        {t('quickAdd.title')}
+                                    </h3>
+                                    {showLinkedMasterState && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60">
+                                            <Link2 size={11} /> Linked Master
+                                        </span>
+                                    )}
+                                    {showMissingMasterWarning && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-600 text-white tracking-wide">
+                                            <AlertTriangle size={11} /> ບໍ່ມີໃນ MASTER DATA
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
                         <button
                             onClick={onClose}
                             disabled={isSaving}
-                            className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-colors disabled:opacity-50"
+                            className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-colors disabled:opacity-50 flex-shrink-0"
                         >
                             <X size={20} />
                         </button>
@@ -384,24 +501,108 @@ const QuickAddPanel = ({
                     {/* Compact Content */}
                     <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
 
-                        {/* Warning Banner when NOT found in Master */}
-                        {!isFoundInMaster && quickAddForm.barcode_no && (
-                            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 flex items-center gap-3">
-                                <AlertTriangle className="text-rose-600 dark:text-rose-400 shrink-0" size={18} />
-                                <div>
-                                    <h4 className="text-xs font-bold text-rose-700 dark:text-rose-300">{t('quickAdd.notFoundMaster')}</h4>
-                                    <p className="text-[10px] font-medium text-rose-600 dark:text-rose-400">{t('quickAdd.pleaseAddMaster')}</p>
+                        {/* STATE 1: Checking Master Data */}
+                        {isCheckingMaster && quickAddForm.barcode_no && (
+                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center gap-3">
+                                <Loader2 className="text-emerald-600 dark:text-emerald-400 animate-spin shrink-0" size={18} />
+                                <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                        ກຳລັງກວດສອບ ແລະ ເຊື່ອມຕໍ່ຂໍ້ມູນກັບ Master Data...
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                                        Barcode: {quickAddForm.barcode_no}
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STATE 2: Linked with Master Data */}
+                        {showLinkedMasterState && (
+                            <div className="rounded-xl border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/80 dark:bg-emerald-950/30 px-3.5 py-3 flex items-center gap-3">
+                                <div className="p-2 rounded-lg bg-emerald-600 text-white shrink-0">
+                                    <CheckCircle size={16} />
+                                </div>
+                                <div className="min-w-0">
+                                    <h4 className="text-xs sm:text-sm font-black text-emerald-800 dark:text-emerald-200 leading-tight">
+                                        ມີຂໍ້ມູນໃນ Master Data ແລ້ວ
+                                    </h4>
+                                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300/90 mt-0.5">
+                                        ສິນຄ້ານີ້ຖືກຕ້ອງແລ້ວ
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STATE 3: Prominent Warning Banner when NOT found in Master Data */}
+                        {showMissingMasterWarning && (
+                            <div className="rounded-xl border-2 border-rose-500 dark:border-rose-500 overflow-hidden shadow-sm">
+                                <div className="bg-rose-600 px-3.5 py-2 text-white flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <AlertTriangle size={16} className="shrink-0" />
+                                        <span className="text-xs sm:text-sm font-black tracking-wide">
+                                            ແຈ້ງເຕືອນສຳຄັນ: ບໍ່ພົບບາໂຄດນີ້ໃນ Master Data!
+                                        </span>
+                                    </div>
+                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-white/20 text-white shrink-0">
+                                        UNLINKED
+                                    </span>
+                                </div>
+                                <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800">
+                                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                            ບາໂຄດທີ່ສະແກນ:
+                                        </span>
+                                        <span className="font-mono text-sm sm:text-base font-black text-rose-600 dark:text-rose-400 tracking-wider">
+                                            {quickAddForm.barcode_no}
+                                        </span>
+                                    </div>
+
+                                    <div className="space-y-1 text-xs text-rose-800 dark:text-rose-200 font-medium leading-relaxed">
+                                        <p>• ບາໂຄດນີ້ <strong>ບໍ່ມີຢູ່ໃນຖານຂໍ້ມູນ Master Data ກາງ</strong> (ອາດສະແກນຜິດ ຫຼື ເປັນບາໂຄດນອກລະບົບ)</p>
+                                        <p>• ກະລຸນາກວດສອບຕົວເລກບາໂຄດກັບສິນຄ້າຕົວຈິງໃຫ້ແນ່ໃຈກ່ອນເພີ່ມເຂົ້າໜ້າຮ້ານ</p>
+                                    </div>
+
+                                    <label
+                                        className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors select-none ${
+                                            confirmUnlinkedSave
+                                                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200'
+                                                : 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 dark:hover:bg-rose-900/30'
+                                        }`}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={confirmUnlinkedSave}
+                                            onChange={(e) => setConfirmUnlinkedSave(e.target.checked)}
+                                            className="mt-0.5 h-4 w-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500 shrink-0 cursor-pointer"
+                                        />
+                                        <span className="text-xs font-bold leading-snug">
+                                            ຂ້ອຍກວດສອບສິນຄ້າຕົວຈິງແລ້ວ ຢືນຢັນວ່າຕ້ອງການເພີ່ມບາໂຄດນີ້ (ບໍ່ມີໃນ Master Data)
+                                        </span>
+                                    </label>
                                 </div>
                             </div>
                         )}
 
                         {/* Item Info Input Group */}
-                        <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/50 space-y-3">
-                            <div className="flex justify-between items-center text-xs text-slate-500">
-                                <span>{t('quickAdd.itemDetails')}</span>
-                                {isFoundInMaster && (
-                                    <span className="text-emerald-500 font-bold flex items-center gap-1">
-                                        <CheckCircle size={12} /> {t('quickAdd.masterVerified')}
+                        <div
+                            className={`p-4 rounded-xl border space-y-3 transition-colors ${
+                                showMissingMasterWarning
+                                    ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800/80'
+                                    : showLinkedMasterState
+                                        ? 'bg-emerald-50/30 dark:bg-slate-800/60 border-emerald-200 dark:border-emerald-800/60'
+                                        : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
+                            }`}
+                        >
+                            <div className="flex justify-between items-center text-xs text-slate-500 gap-2">
+                                <span className="font-semibold">{t('quickAdd.itemDetails')}</span>
+                                {showLinkedMasterState && (
+                                    <span className="text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-700/60 px-2 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1">
+                                        <CheckCircle size={12} /> ເຊື່ອມຕໍ່ Master Data ແລ້ວ
+                                    </span>
+                                )}
+                                {showMissingMasterWarning && (
+                                    <span className="text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/50 border border-rose-300 dark:border-rose-700 px-2 py-0.5 rounded-md text-[11px] font-black flex items-center gap-1">
+                                        <AlertTriangle size={12} /> ບໍ່ພົບໃນ Master Data
                                     </span>
                                 )}
                             </div>
@@ -412,12 +613,16 @@ const QuickAddPanel = ({
                                     type="text"
                                     value={quickAddForm.barcode_no}
                                     readOnly
-                                    className="w-full bg-transparent text-lg font-bold text-slate-500 dark:text-slate-400 font-mono outline-none cursor-not-allowed select-none"
+                                    className={`w-full bg-transparent text-lg font-bold font-mono outline-none cursor-not-allowed select-none ${
+                                        showMissingMasterWarning
+                                            ? 'text-rose-600 dark:text-rose-400'
+                                            : 'text-slate-700 dark:text-slate-200'
+                                    }`}
                                     placeholder="Scan Barcode..."
                                 />
-                                <div className="flex items-center gap-1 mt-1">
+                                <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                                     <p className="text-[10px] text-slate-400">{t('quickAdd.barcode')}</p>
-                                    <span className="text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 px-1.5 rounded-sm font-bold tracking-wider">ອ່ານໄດ້ເທົ່ານັ້ນ (Read-only)</span>
+                                    <span className="text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 px-1.5 py-0.5 rounded-sm font-bold tracking-wider">ອ່ານໄດ້ເທົ່ານັ້ນ (Read-only)</span>
                                 </div>
                             </div>
 
@@ -431,10 +636,24 @@ const QuickAddPanel = ({
                                     readOnly={isFoundInMaster}
                                     disabled={!isFoundInMaster}
                                     onChange={(e) => setQuickAddForm(prev => ({ ...prev, item_name: e.target.value }))}
-                                    className={`w-full bg-transparent text-sm font-medium outline-none ${isFoundInMaster ? 'text-slate-600 dark:text-slate-400 cursor-default' : 'text-slate-800 dark:text-white'}`}
-                                    placeholder={isFoundInMaster ? t('quickAdd.itemName') : t('quickAdd.enterItemName')}
+                                    className={`w-full bg-transparent text-sm outline-none ${
+                                        isFoundInMaster
+                                            ? 'font-bold text-slate-800 dark:text-slate-100 cursor-default'
+                                            : 'font-medium text-rose-600 dark:text-rose-400 placeholder:text-rose-400 dark:placeholder:text-rose-500'
+                                    }`}
+                                    placeholder={
+                                        isCheckingMaster
+                                            ? 'ກຳລັງດຶງຊື່ສິນຄ້າ...'
+                                            : isFoundInMaster
+                                                ? t('quickAdd.itemName')
+                                                : '— ບໍ່ມີຊື່ສິນຄ້າ (ບໍ່ພົບຂໍ້ມູນໃນ Master Data) —'
+                                    }
                                 />
-                                <p className="text-[10px] text-slate-400 mt-1">{t('quickAdd.itemName')}</p>
+                                <p className="text-[10px] text-slate-400 mt-1">
+                                    {showLinkedMasterState
+                                        ? `${t('quickAdd.itemName')} · ດຶງຂໍ້ມູນຈາກ Master Data`
+                                        : t('quickAdd.itemName')}
+                                </p>
                             </div>
                         </div>
 
@@ -472,7 +691,7 @@ const QuickAddPanel = ({
                                 {/* 🆕 DC hint — only when New Stock In OR First-time record */}
                                 {(selectedReasonOption === t('reasons.newStock') || selectedReasonOption === t('reasons.firstTimeRecord')) && (
                                     <p className="text-[10px] text-violet-500 font-bold mt-1 text-center animate-in fade-in duration-200">
-                                        ⚡ ຈຳນວນນີ້ຈະລຸດ QTY DC อັດຕະໂນມັດ (DC ເຫຼືອ: {dcQty})
+                                        ⚡ ຈຳນວນນີ້ຈະລຸດ QTY DC ອັດຕະໂນມັດ (DC ເຫຼືອ: {dcQty})
                                     </p>
                                 )}
                             </div>
@@ -884,16 +1103,26 @@ const QuickAddPanel = ({
                         {/* Category Display (Compact & Read-Only / Auto-filled) */}
                         <div className="grid grid-cols-2 gap-3">
                             <div>
-                                <p className="text-xs text-slate-500 mb-1.5">{t('results.category1')}</p>
-                                <div className={`px-3 py-2 border rounded-lg ${isFoundInMaster ? 'bg-slate-50 border-slate-200 cursor-not-allowed' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
+                                <p className="text-xs text-slate-500 mb-1.5 flex items-center justify-between">
+                                    <span>{t('results.category1')}</span>
+                                    {showLinkedMasterState && quickAddForm.category_1_actual && (
+                                        <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400">Master</span>
+                                    )}
+                                </p>
+                                <div className={`px-3 py-2 border rounded-lg ${isFoundInMaster ? 'bg-emerald-50/40 dark:bg-slate-800/80 border-emerald-200 dark:border-emerald-900/60 cursor-not-allowed' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
                                     <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
                                         {quickAddForm.category_1_actual || '-'}
                                     </span>
                                 </div>
                             </div>
                             <div>
-                                <p className="text-xs text-slate-500 mb-1.5">{t('results.category2')}</p>
-                                <div className={`px-3 py-2 border rounded-lg ${isFoundInMaster ? 'bg-slate-50 border-slate-200 cursor-not-allowed' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
+                                <p className="text-xs text-slate-500 mb-1.5 flex items-center justify-between">
+                                    <span>{t('results.category2')}</span>
+                                    {showLinkedMasterState && quickAddForm.category_2_actual && (
+                                        <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400">Master</span>
+                                    )}
+                                </p>
+                                <div className={`px-3 py-2 border rounded-lg ${isFoundInMaster ? 'bg-emerald-50/40 dark:bg-slate-800/80 border-emerald-200 dark:border-emerald-900/60 cursor-not-allowed' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
                                     <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
                                         {quickAddForm.category_2_actual || '-'}
                                     </span>
@@ -960,7 +1189,7 @@ const QuickAddPanel = ({
 
                     </div>
 
-                    {/* Compact Footer */}
+                        {/* Compact Footer */}
                     <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30 grid grid-cols-2 gap-3 flex-shrink-0">
                         <button
                             onClick={onClose}
@@ -971,11 +1200,31 @@ const QuickAddPanel = ({
                         </button>
                         <button
                             onClick={handleSaveClick}
-                            disabled={isSaving}
-                            className="px-4 py-2.5 rounded-lg bg-emerald-500 text-white text-sm font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                            disabled={isSaving || isCheckingMaster}
+                            className={`px-4 py-2.5 rounded-lg text-sm font-bold transition-colors disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
+                                showMissingMasterWarning
+                                    ? confirmUnlinkedSave
+                                        ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
+                                        : 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800 hover:bg-rose-200/70'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                            }`}
                         >
-                            {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                            <span>{isSaving ? t('quickAdd.saving') : t('quickAdd.save')}</span>
+                            {isSaving || isCheckingMaster ? (
+                                <Loader2 className="animate-spin" size={16} />
+                            ) : showMissingMasterWarning ? (
+                                <AlertTriangle size={16} />
+                            ) : (
+                                <Save size={16} />
+                            )}
+                            <span>
+                                {isCheckingMaster
+                                    ? 'ກຳລັງກວດສອບ...'
+                                    : isSaving
+                                        ? t('quickAdd.saving')
+                                        : showMissingMasterWarning
+                                            ? (confirmUnlinkedSave ? 'ຢືນຢັນເພີ່ມ (ບໍ່ມີ Master)' : 'ຕິກຢືນຢັນກ່ອນບັນທຶກ')
+                                            : t('quickAdd.save')}
+                            </span>
                         </button>
                     </div>
 
