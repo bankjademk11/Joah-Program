@@ -43,6 +43,13 @@ const QuickAddPanel = ({
     const [masterLinkInfo, setMasterLinkInfo] = useState(null);
     const [confirmUnlinkedSave, setConfirmUnlinkedSave] = useState(false);
     const warnedMissingBarcodeRef = useRef('');
+    const submitLockRef = useRef(false);
+
+    useEffect(() => {
+        if (!isOpen || !isSaving) {
+            submitLockRef.current = false;
+        }
+    }, [isOpen, isSaving]);
 
     const formatMasterSourceLabel = (source) => {
         if (!source) return 'Master Catalog';
@@ -352,8 +359,19 @@ const QuickAddPanel = ({
         audio.play().catch(e => console.error("Error playing sound:", e));
     };
 
+    // Check if this exact (barcode + rack_location) already exists in current branch inventory
+    const existingSameLocationRow = (() => {
+        const bc = String(quickAddForm.barcode_no || '').trim();
+        const loc = String(quickAddForm.rack_location || '').trim().toUpperCase();
+        if (!bc || !loc) return null;
+        return allResults.find(
+            r => String(r.barcode || '').trim() === bc &&
+                 String(r.rackLocation || '').trim().toUpperCase() === loc
+        ) || null;
+    })();
+
     const handleSaveClick = () => {
-        if (isSaving || isCheckingMaster) return;
+        if (submitLockRef.current || isSaving || isCheckingMaster) return;
 
         // Validation Checks
         if (!quickAddForm.barcode_no) {
@@ -376,6 +394,13 @@ const QuickAddPanel = ({
             alert("ກະລຸນາເລືອກໂລເຄຊັ້ນ (Please select a location)");
             return;
         }
+        if (existingSameLocationRow) {
+            playErrorSound();
+            alert(
+                `⚠️ ບໍ່ສາມາດເພີ່ມຊ້ຳໄດ້!\nສິນຄ້າ ${quickAddForm.barcode_no} ມີຢູ່ໃນໂລເຄຊັ້ນ ${quickAddForm.rack_location} ແລ້ວ (QTY: ${existingSameLocationRow.qty || 0})\nກະລຸນາໃຊ້ປຸ່ມ "ແກ້ໄຂ" ແຖວເດີມ ຫຼື ເລືອກໂລເຄຊັ້ນອື່ນ`
+            );
+            return;
+        }
         if (!selectedReasonOption) {
             playErrorSound();
             alert("ກະລຸນາເລືອກເຫດຜົນ (Please select a reason)");
@@ -387,9 +412,19 @@ const QuickAddPanel = ({
             return;
         }
 
-        // All good, trigger save
-        if (latestOnSave.current) {
-            latestOnSave.current();
+        // Synchronous lock to prevent double-click / double-Enter duplicate inserts
+        submitLockRef.current = true;
+        try {
+            if (latestOnSave.current) {
+                Promise.resolve(latestOnSave.current()).finally(() => {
+                    submitLockRef.current = false;
+                });
+            } else {
+                submitLockRef.current = false;
+            }
+        } catch (err) {
+            submitLockRef.current = false;
+            throw err;
         }
     };
 
@@ -408,11 +443,12 @@ const QuickAddPanel = ({
     useEffect(() => {
         const handleGlobalKeyDown = (e) => {
             if (e.key === 'Enter' && isOpen && !dropdownOpen) {
-                // Ignore if typing in the barcode scan input
-                if (e.target === scanInputRef.current) return;
+                if (e.repeat || submitLockRef.current) return;
+                // Ignore if typing in the barcode scan input or focused on a button (prevents onClick + keydown double-fire)
+                if (e.target === scanInputRef.current || e.target?.tagName === 'BUTTON') return;
                 // Ignore if the modal just opened (< 300ms) to prevent catching the bubbled Enter key
                 if (Date.now() - mountTime.current < 300) return;
-                
+
                 e.preventDefault();
                 handleSaveClickRef.current();
             }
@@ -473,36 +509,33 @@ const QuickAddPanel = ({
                         flexDirection: 'column',
                         overflow: 'hidden',
                     }}
-                    className={`max-h-[86vh] dark:!bg-slate-900 shadow-xl transition-colors ${
-                        showMissingMasterWarning
-                            ? 'border-2 border-rose-500 dark:border-rose-500'
-                            : showLinkedMasterState
-                                ? 'border border-emerald-300 dark:border-emerald-800'
-                                : 'border border-slate-200 dark:border-slate-800'
-                    }`}
+                    className={`max-h-[86vh] dark:!bg-slate-900 shadow-xl transition-colors ${showMissingMasterWarning
+                        ? 'border-2 border-rose-500 dark:border-rose-500'
+                        : showLinkedMasterState
+                            ? 'border border-emerald-300 dark:border-emerald-800'
+                            : 'border border-slate-200 dark:border-slate-800'
+                        }`}
                 >
                     {/* Top Status Accent Bar */}
                     <div
-                        className={`h-1.5 w-full flex-shrink-0 ${
-                            isCheckingMaster
-                                ? 'bg-slate-300 dark:bg-slate-700 animate-pulse'
-                                : showMissingMasterWarning
-                                    ? 'bg-rose-600'
-                                    : isTechnoHubMode
-                                        ? 'bg-[#3899c8]'
-                                        : 'bg-emerald-500'
-                        }`}
+                        className={`h-1.5 w-full flex-shrink-0 ${isCheckingMaster
+                            ? 'bg-slate-300 dark:bg-slate-700 animate-pulse'
+                            : showMissingMasterWarning
+                                ? 'bg-rose-600'
+                                : isTechnoHubMode
+                                    ? 'bg-[#3899c8]'
+                                    : 'bg-emerald-500'
+                            }`}
                     />
 
                     {/* Header — changes based on TECHNOHUB mode & Master Data status */}
                     <div
-                        className={`flex items-center justify-between px-5 py-3.5 border-b flex-shrink-0 transition-colors duration-300 ${
-                            isTechnoHubMode
-                                ? 'bg-[#3899c8] border-[#2d7ba8]'
-                                : showMissingMasterWarning
-                                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70'
-                                    : 'border-slate-200 dark:border-slate-800'
-                        }`}
+                        className={`flex items-center justify-between px-5 py-3.5 border-b flex-shrink-0 transition-colors duration-300 ${isTechnoHubMode
+                            ? 'bg-[#3899c8] border-[#2d7ba8]'
+                            : showMissingMasterWarning
+                                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70'
+                                : 'border-slate-200 dark:border-slate-800'
+                            }`}
                     >
                         <div className="flex items-center gap-3 min-w-0">
                             {isTechnoHubMode ? (
@@ -527,9 +560,8 @@ const QuickAddPanel = ({
                                 /* Normal / Missing Master Mode */
                                 <>
                                     <div
-                                        className={`p-2 rounded-lg text-white shadow-sm flex-shrink-0 ${
-                                            showMissingMasterWarning ? 'bg-rose-600' : 'bg-emerald-600'
-                                        }`}
+                                        className={`p-2 rounded-lg text-white shadow-sm flex-shrink-0 ${showMissingMasterWarning ? 'bg-rose-600' : 'bg-emerald-600'
+                                            }`}
                                     >
                                         {showMissingMasterWarning ? <ShieldAlert size={18} /> : <Plus size={18} />}
                                     </div>
@@ -556,11 +588,10 @@ const QuickAddPanel = ({
                         <button
                             onClick={onClose}
                             disabled={isSaving}
-                            className={`p-2 rounded-lg transition-colors disabled:opacity-50 flex-shrink-0 ${
-                                isTechnoHubMode
-                                    ? 'text-white/80 hover:bg-white/10'
-                                    : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
+                            className={`p-2 rounded-lg transition-colors disabled:opacity-50 flex-shrink-0 ${isTechnoHubMode
+                                ? 'text-white/80 hover:bg-white/10'
+                                : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
                         >
                             <X size={20} />
                         </button>
@@ -631,11 +662,10 @@ const QuickAddPanel = ({
                                     </div>
 
                                     <label
-                                        className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors select-none ${
-                                            confirmUnlinkedSave
-                                                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200'
-                                                : 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 dark:hover:bg-rose-900/30'
-                                        }`}
+                                        className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors select-none ${confirmUnlinkedSave
+                                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200'
+                                            : 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 dark:hover:bg-rose-900/30'
+                                            }`}
                                     >
                                         <input
                                             type="checkbox"
@@ -653,13 +683,12 @@ const QuickAddPanel = ({
 
                         {/* Item Info Input Group */}
                         <div
-                            className={`p-4 rounded-xl border space-y-3 transition-colors ${
-                                showMissingMasterWarning
-                                    ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800/80'
-                                    : showLinkedMasterState
-                                        ? 'bg-emerald-50/30 dark:bg-slate-800/60 border-emerald-200 dark:border-emerald-800/60'
-                                        : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
-                            }`}
+                            className={`p-4 rounded-xl border space-y-3 transition-colors ${showMissingMasterWarning
+                                ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800/80'
+                                : showLinkedMasterState
+                                    ? 'bg-emerald-50/30 dark:bg-slate-800/60 border-emerald-200 dark:border-emerald-800/60'
+                                    : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
+                                }`}
                         >
                             <div className="flex justify-between items-center text-xs text-slate-500 gap-2">
                                 <span className="font-semibold">{t('quickAdd.itemDetails')}</span>
@@ -681,11 +710,10 @@ const QuickAddPanel = ({
                                     type="text"
                                     value={quickAddForm.barcode_no}
                                     readOnly
-                                    className={`w-full bg-transparent text-lg font-bold font-mono outline-none cursor-not-allowed select-none ${
-                                        showMissingMasterWarning
-                                            ? 'text-rose-600 dark:text-rose-400'
-                                            : 'text-slate-700 dark:text-slate-200'
-                                    }`}
+                                    className={`w-full bg-transparent text-lg font-bold font-mono outline-none cursor-not-allowed select-none ${showMissingMasterWarning
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                        }`}
                                     placeholder="Scan Barcode..."
                                 />
                                 <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -704,11 +732,10 @@ const QuickAddPanel = ({
                                     readOnly={isFoundInMaster}
                                     disabled={!isFoundInMaster}
                                     onChange={(e) => setQuickAddForm(prev => ({ ...prev, item_name: e.target.value }))}
-                                    className={`w-full bg-transparent text-sm outline-none ${
-                                        isFoundInMaster
-                                            ? 'font-bold text-slate-800 dark:text-slate-100 cursor-default'
-                                            : 'font-medium text-rose-600 dark:text-rose-400 placeholder:text-rose-400 dark:placeholder:text-rose-500'
-                                    }`}
+                                    className={`w-full bg-transparent text-sm outline-none ${isFoundInMaster
+                                        ? 'font-bold text-slate-800 dark:text-slate-100 cursor-default'
+                                        : 'font-medium text-rose-600 dark:text-rose-400 placeholder:text-rose-400 dark:placeholder:text-rose-500'
+                                        }`}
                                     placeholder={
                                         isCheckingMaster
                                             ? 'ກຳລັງດຶງຊື່ສິນຄ້າ...'
@@ -1102,6 +1129,15 @@ const QuickAddPanel = ({
                                     <Eye size={18} />
                                 </button>
                             </div>
+
+                            {existingSameLocationRow && (
+                                <div className="mt-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 flex items-start gap-2 text-rose-700 dark:text-rose-300">
+                                    <AlertTriangle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                                    <div className="text-[11px] font-bold leading-snug">
+                                        ສິນຄ້ານີ້ມີຢູ່ໃນໂລເຄຊັ້ນ <span className="font-mono underline">{quickAddForm.rack_location}</span> ແລ້ວ (QTY ປັດຈຸບັນ: {existingSameLocationRow.qty || 0}) — ກະລຸນາໃຊ້ປຸ່ມ "ແກ້ໄຂ" ແທນການເພີ່ມໃໝ່ ຫຼື ເລືອກໂລເຄຊັ້ນອື່ນ
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         {/* Category Display (Compact & Read-Only / Auto-filled) */}
@@ -1202,19 +1238,21 @@ const QuickAddPanel = ({
                             {t('quickAdd.cancel')}
                         </button>
                         <button
+                            type="button"
                             onClick={handleSaveClick}
-                            disabled={isSaving || isCheckingMaster}
-                            className={`px-4 py-2.5 rounded-lg text-sm font-bold transition-colors disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
-                                showMissingMasterWarning
+                            disabled={isSaving || isCheckingMaster || Boolean(existingSameLocationRow)}
+                            className={`px-4 py-2.5 rounded-lg text-sm font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${existingSameLocationRow
+                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800'
+                                : showMissingMasterWarning
                                     ? confirmUnlinkedSave
                                         ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
                                         : 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800 hover:bg-rose-200/70'
                                     : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
-                            }`}
+                                }`}
                         >
                             {isSaving || isCheckingMaster ? (
                                 <Loader2 className="animate-spin" size={16} />
-                            ) : showMissingMasterWarning ? (
+                            ) : existingSameLocationRow || showMissingMasterWarning ? (
                                 <AlertTriangle size={16} />
                             ) : (
                                 <Save size={16} />
@@ -1224,9 +1262,11 @@ const QuickAddPanel = ({
                                     ? 'ກຳລັງກວດສອບ...'
                                     : isSaving
                                         ? t('quickAdd.saving')
-                                        : showMissingMasterWarning
-                                            ? (confirmUnlinkedSave ? 'ຢືນຢັນເພີ່ມ (ບໍ່ມີ Master)' : 'ຕິກຢືນຢັນກ່ອນບັນທຶກ')
-                                            : t('quickAdd.save')}
+                                        : existingSameLocationRow
+                                            ? 'ມີໃນໂລເຄຊັ້ນນີ້ແລ້ວ'
+                                            : showMissingMasterWarning
+                                                ? (confirmUnlinkedSave ? 'ຢືນຢັນເພີ່ມ (ບໍ່ມີ Master)' : 'ຕິກຢືນຢັນກ່ອນບັນທຶກ')
+                                                : t('quickAdd.save')}
                             </span>
                         </button>
                     </div>

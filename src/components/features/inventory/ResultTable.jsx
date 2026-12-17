@@ -822,12 +822,16 @@ const ResultTable = ({
         }
     };
 
+    const isSavingQuickAddRef = useRef(false);
+
     const handleQuickAddSave = async () => {
+        if (isSavingQuickAddRef.current) return;
         if (!quickAddForm.barcode_no || !quickAddForm.rack_location || !quickAddForm.remarks) {
             alert(t('results.fillRequired'));
             return;
         }
 
+        isSavingQuickAddRef.current = true;
         setIsSavingQuickAdd(true);
         try {
             const activeUser = currentUser
@@ -925,6 +929,7 @@ const ResultTable = ({
         } catch (error) {
             alert('Error: ' + error.message);
         } finally {
+            isSavingQuickAddRef.current = false;
             setIsSavingQuickAdd(false);
         }
     };

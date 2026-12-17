@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileSpreadsheet,
   Play,
@@ -12,14 +12,35 @@ import {
   Sparkles,
   Award,
   Users,
+  ShieldCheck,
 } from 'lucide-react';
 import ITOpIcon from '../../assets/Icons_AppJoah/it_oparationIcon.webp';
 import VisualLensCardImg from '../../assets/Icons_AppJoah/VisualLensSearch_card_image.webp';
 import imgManagerEval from '../../assets/Icons_AppJoah/manager_evaluation_retail_lao.webp';
 import ManagerVoteSummaryModal from './ManagerVoteSummaryModal';
 import EmployeeManagerModal from './EmployeeManagerModal';
+import DeleteRequestApprovalModal from './DeleteRequestApprovalModal';
+import { supabase } from '../../utils/supabaseClient';
 
 const IT_SERVICES = [
+  {
+    id: 'delete-request-approval',
+    title: 'ອະນຸມັດຄຳຂໍແຈ້ງລຶບໂລເຄຊັ້ນ (Location Delete Queue)',
+    category: 'DATA AUDIT',
+    badge: 'APPROVAL QUEUE',
+    badgeColor: 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+    icon: ShieldCheck,
+    iconColor: 'text-rose-600 dark:text-rose-400',
+    iconBg: 'bg-rose-100 dark:bg-rose-950/60',
+    desc: 'ກວດສອບຄຳຂໍແຈ້ງລຶບໂລເຄຊັ້ນສິນຄ້າທີ່ພະນັກງານໜ້າຮ້ານສົ່ງເຂົ້າມາ (ແທນການແຄັບຮູບສົ່ງແຊັດ): ເບິ່ງສາຂາ, ໂລເຄຊັ້ນ, ເຫດຜົນ, ຜູ້ແຈ້ງ ແລະ ກົດ Approve ລຶບອອກຈາກ store_inventory ພ້ອມບັນທຶກປະຫວັດອັດຕະໂນມັດ.',
+    metrics: [
+      { label: 'Target', val: 'store_inventory' },
+      { label: 'Actions', val: 'Approve / Reject' },
+      { label: 'Audit', val: 'Auto History' }
+    ],
+    tags: ['Delete Request', 'Approval Queue', 'Store Front', 'Realtime', 'Bulk Approve'],
+    isReady: true
+  },
   {
     id: 'employee-manager',
     title: 'ຈັດການບັນຊີພະນັກງານ (Employee Account Manager)',
@@ -137,6 +158,41 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showManagerVoteSummary, setShowManagerVoteSummary] = useState(false);
   const [showEmployeeManager, setShowEmployeeManager] = useState(false);
+  const [showDeleteApproval, setShowDeleteApproval] = useState(false);
+  const [pendingDeleteCount, setPendingDeleteCount] = useState(0);
+
+  const fetchPendingDeleteCount = useCallback(async () => {
+    try {
+      const { count, error } = await supabase
+        .from('location_delete_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending');
+
+      if (!error && typeof count === 'number') {
+        setPendingDeleteCount(count);
+      }
+    } catch {
+      // Ignore if table not yet created
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPendingDeleteCount();
+    const channel = supabase
+      .channel('it_hub_delete_requests_count')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'location_delete_requests' },
+        () => {
+          fetchPendingDeleteCount();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchPendingDeleteCount]);
 
   const isHQ = user?.role === 'HQ';
   const categories = ['ALL', 'EVALUATION & HR', 'DATA AUDIT', 'MONITORING', 'DATA MANAGEMENT', 'AI & SEARCH'];
@@ -155,6 +211,10 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   });
 
   const handleLaunch = (toolId) => {
+    if (toolId === 'delete-request-approval') {
+      setShowDeleteApproval(true);
+      return;
+    }
     if (toolId === 'employee-manager') {
       setShowEmployeeManager(true);
       return;
@@ -271,9 +331,16 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
                     <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${service.iconBg} ${service.iconColor} border border-slate-200/50 dark:border-slate-800`}>
                       <IconComponent size={24} />
                     </div>
-                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${service.badgeColor}`}>
-                      {service.badge}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {service.id === 'delete-request-approval' && pendingDeleteCount > 0 && (
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white shadow-sm">
+                          {pendingDeleteCount} ລໍຖ້າອະນຸມັດ
+                        </span>
+                      )}
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${service.badgeColor}`}>
+                        {service.badge}
+                      </span>
+                    </div>
                   </div>
 
                   <div>
@@ -354,6 +421,17 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
         isOpen={showEmployeeManager}
         onClose={() => setShowEmployeeManager(false)}
         currentUser={user}
+      />
+
+      {/* Location Delete Request Approval Queue Modal */}
+      <DeleteRequestApprovalModal
+        isOpen={showDeleteApproval}
+        onClose={() => {
+          setShowDeleteApproval(false);
+          fetchPendingDeleteCount();
+        }}
+        currentUser={user}
+        onApprovedAny={fetchPendingDeleteCount}
       />
     </div>
   );

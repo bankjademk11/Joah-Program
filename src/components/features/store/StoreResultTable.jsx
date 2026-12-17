@@ -5,7 +5,7 @@ import {
     Loader2, X, AlertTriangle, Database, MapPin,
     Edit2, Save, Filter, ChevronDown, CheckCircle,
     UploadCloud, FileSpreadsheet, Info, History, Clock,
-    ArrowUpDown, FilterX, HelpCircle, Package, Calendar, User, RotateCw, Plus, Eye, EyeOff, ClipboardList, Sparkles, ScanLine, ZoomIn, CheckCircle2, Tag, Layers, Store, Boxes, Trash2
+    ArrowUpDown, FilterX, HelpCircle, Package, Calendar, User, RotateCw, Plus, Eye, EyeOff, ClipboardList, Sparkles, ScanLine, ZoomIn, CheckCircle2, Tag, Layers, Store, Boxes, Trash2, ShieldCheck
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
 import JoahLogo from '../../../assets/Joah.jpeg';
@@ -31,6 +31,8 @@ import DiagnosticPanel from '../inventory/DiagnosticPanel';
 import StoreQuickAddPanel from './StoreQuickAddPanel';
 import StoreSalesLogModal from './StoreSalesLogModal';
 import LocationInspector from '../inventory/LocationInspector';
+import DeleteLocationRequestModal from './DeleteLocationRequestModal';
+import DeleteRequestApprovalModal from '../../Tools/DeleteRequestApprovalModal';
 
 const StoreResultTable = ({
     results, allResults = [], locationFilter, onLocationFilterChange, masterData, rawFile, locationSheetName, filterStatus,
@@ -65,6 +67,7 @@ const StoreResultTable = ({
     const [diagnosticRow, setDiagnosticRow] = useState(null);
     const [showQuickAdd, setShowQuickAdd] = useState(false);
     const [isSavingQuickAdd, setIsSavingQuickAdd] = useState(false);
+    const isSavingQuickAddRef = useRef(false);
     const [showScanner, setShowScanner] = useState(false);
     const [showLanguageWarning, setShowLanguageWarning] = useState(false);
     const [showLocationFilter, setShowLocationFilter] = useState(false);
@@ -87,8 +90,73 @@ const StoreResultTable = ({
     const [showResetRoModal, setShowResetRoModal] = useState(false);
     const [isResettingRo, setIsResettingRo] = useState(false);
 
+    // 🆕 Location Delete Request & Admin Approval Queue States
+    const isAdminUser = typeof currentUser === 'object' && (currentUser?.role === 'HQ' || currentUser?.role === 'admin');
+    const [deleteReportTarget, setDeleteReportTarget] = useState(null);
+    const [showDeleteApprovalModal, setShowDeleteApprovalModal] = useState(false);
+    const [pendingDeleteRowIds, setPendingDeleteRowIds] = useState(() => new Set());
+    const [pendingDeleteTotalCount, setPendingDeleteTotalCount] = useState(0);
+
+    const activeDeleteRequester = useMemo(() => {
+        if (currentUser && typeof currentUser === 'object') {
+            return currentUser.id
+                ? `${currentUser.name || 'Store Staff'} (${currentUser.id})`
+                : (currentUser.name || 'Store Staff');
+        }
+        return employeeName || localStorage.getItem('joah_employee_name') || 'Store Staff';
+    }, [currentUser, employeeName]);
+
     // ── 🆕 Load persistent store_ro_counts from Supabase for Phonthong ──
     const targetBranch = currentBranch || locationSheetName || 'ໂພນຕ້ອງ';
+
+    // ── 🆕 Sync Pending Location Delete Requests (Live Badge + Duplicate Prevention) ──
+    const fetchPendingDeleteRequests = useCallback(async () => {
+        if (dbSource !== 'supabase') return;
+        try {
+            const { data, error } = await supabase
+                .from('location_delete_requests')
+                .select('target_row_id, branch_id')
+                .eq('source_table', 'store_inventory')
+                .eq('status', 'pending');
+
+            if (error) {
+                // Ignore cleanly if SQL table hasn't been created yet
+                return;
+            }
+
+            const rows = data || [];
+            setPendingDeleteTotalCount(rows.length);
+            const branchIds = new Set();
+            rows.forEach((item) => {
+                if (!targetBranch || item.branch_id === targetBranch) {
+                    branchIds.add(String(item.target_row_id));
+                }
+            });
+            setPendingDeleteRowIds(branchIds);
+        } catch {
+            // Silent fail if table not ready
+        }
+    }, [dbSource, targetBranch]);
+
+    useEffect(() => {
+        if (dbSource !== 'supabase') return;
+        fetchPendingDeleteRequests();
+
+        const channel = supabase
+            .channel(`store_del_req_badge_${targetBranch || 'all'}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'location_delete_requests' },
+                () => {
+                    fetchPendingDeleteRequests();
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [dbSource, targetBranch, fetchPendingDeleteRequests]);
 
     useEffect(() => {
         if (!isPhonthong) return;
@@ -2186,6 +2254,25 @@ const StoreResultTable = ({
                             <History size={18} strokeWidth={2.5} />
                             <span className="hidden sm:inline">Movement Log</span>
                         </button>
+                        {isAdminUser && dbSource === 'supabase' && (
+                            <button
+                                onClick={() => setShowDeleteApprovalModal(true)}
+                                className={`relative bg-white dark:bg-slate-800 border-2 py-3 sm:py-4 px-4 sm:px-6 rounded-2xl sm:rounded-[2rem] text-[10px] sm:text-xs font-black shadow-sm transition-all hover:-translate-y-1 active:translate-y-0 flex items-center justify-center gap-2 uppercase tracking-widest ${
+                                    pendingDeleteTotalCount > 0
+                                        ? 'border-rose-400 dark:border-rose-600 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-rose-300 dark:hover:border-rose-700 hover:text-rose-600'
+                                }`}
+                                title="ກວດສອບ ແລະ ອະນຸມັດຄຳຂໍແຈ້ງລຶບໂລເຄຊັ້ນ"
+                            >
+                                <ShieldCheck size={17} strokeWidth={2.5} />
+                                <span className="hidden sm:inline">ຄຳຂໍແຈ້ງລຶບ</span>
+                                {pendingDeleteTotalCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black leading-none">
+                                        {pendingDeleteTotalCount}
+                                    </span>
+                                )}
+                            </button>
+                        )}
                         {isPhonthong && (
                             <button
                                 onClick={() => setShowResetRoModal(true)}
@@ -2825,8 +2912,11 @@ const StoreResultTable = ({
                                                         <button onClick={() => setDiagnosticRow(row)} className="p-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-sky-500 transition-all self-end mb-1" title="View Diagnostics">
                                                             <Info size={14} />
                                                         </button>
-                                                        {row.racks.map((r, i) => (
-                                                            <div key={i} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 pr-1 pl-2.5 py-1 rounded-lg border border-slate-100 dark:border-slate-700">
+                                                        {row.racks.map((r, i) => {
+                                                            const rowDbId = r.originalRow?.id ? String(r.originalRow.id) : null;
+                                                            const isPendingDel = rowDbId && pendingDeleteRowIds.has(rowDbId);
+                                                            return (
+                                                            <div key={i} className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/50 pr-1 pl-2.5 py-1 rounded-lg border border-slate-100 dark:border-slate-700">
                                                                 <span className="text-[10px] font-bold text-slate-500 uppercase font-mono">{r.rackLocation}</span>
                                                                 <button
                                                                     onClick={() => {
@@ -2843,8 +2933,34 @@ const StoreResultTable = ({
                                                                 >
                                                                     <Edit2 size={12} />
                                                                 </button>
+                                                                {dbSource === 'supabase' && rowDbId && (
+                                                                    isPendingDel ? (
+                                                                        <span
+                                                                            className="px-1.5 py-1 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9px] font-bold whitespace-nowrap"
+                                                                            title="ສົ່ງຄຳຂໍແຈ້ງລຶບແລ້ວ ກຳລັງລໍຖ້າ Admin ອະນຸມັດ"
+                                                                        >
+                                                                            ⏳ ລໍຖ້າລຶບ
+                                                                        </span>
+                                                                    ) : (
+                                                                        <button
+                                                                            onClick={() => setDeleteReportTarget({
+                                                                                rowId: rowDbId,
+                                                                                branchId: r.originalRow?.branch_id || currentBranch || locationSheetName || localStorage.getItem('joah_branch_id') || 'ໂພນສີນວນ',
+                                                                                barcode: row.barcode,
+                                                                                itemName: row.itemName || row.masterItemName || '',
+                                                                                locationCode: r.rackLocation || '-',
+                                                                                qty: r.qty || 0,
+                                                                            })}
+                                                                            className="p-1.5 rounded-lg bg-white dark:bg-slate-700 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shadow-sm transition-all flex items-center gap-1"
+                                                                            title="ແຈ້ງຂໍລຶບໂລເຄຊັ້ນນີ້"
+                                                                        >
+                                                                            <Trash2 size={12} />
+                                                                        </button>
+                                                                    )
+                                                                )}
                                                             </div>
-                                                        ))}
+                                                            );
+                                                        })}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -3028,31 +3144,60 @@ const StoreResultTable = ({
 
                                         {/* Row 4: Multiple Racks & Edit buttons */}
                                         <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/50">
-                                            {row.racks.map((r, i) => (
-                                                <div key={i} className="group/rack flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/30 overflow-hidden cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors">
-                                                    <div className="flex items-center gap-2">
-                                                        <MapPin size={14} className="text-emerald-500" />
-                                                        <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase">{r.rackLocation}</span>
-                                                        <span className="text-xs font-bold text-slate-400 opacity-0 group-hover/rack:opacity-100 group-active/rack:opacity-100 transition-opacity duration-300 delay-100 group-hover/rack:delay-[3000ms] group-active/rack:delay-[3000ms]">
+                                            {row.racks.map((r, i) => {
+                                                const rowDbId = r.originalRow?.id ? String(r.originalRow.id) : null;
+                                                const isPendingDel = rowDbId && pendingDeleteRowIds.has(rowDbId);
+                                                return (
+                                                <div key={i} className="group/rack flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/30 overflow-hidden hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <MapPin size={14} className="text-emerald-500 shrink-0" />
+                                                        <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase truncate">{r.rackLocation}</span>
+                                                        <span className="text-xs font-bold text-slate-400 opacity-0 group-hover/rack:opacity-100 group-active/rack:opacity-100 transition-opacity duration-300 delay-100 group-hover/rack:delay-[3000ms] group-active/rack:delay-[3000ms] shrink-0">
                                                             • {r.qty} ຊິ້ນ
                                                         </span>
                                                     </div>
-                                                    <button
-                                                        onClick={() => {
-                                                            setSelectedRow(r.originalRow);
-                                                            setEditQty(r.qty || 0);
-                                                            setEditLocation(r.rackLocation || '');
-                                                            setEditCat1(row.category1 || '');
-                                                            setEditCat2(row.category2 || '');
-                                                            setEditReason('');
-                                                            setMergeAmount('');
-                                                        }}
-                                                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-emerald-500 active:bg-emerald-600 transition-colors shadow-sm shadow-emerald-500/20"
-                                                    >
-                                                        <Edit2 size={12} /> ແກ້ໄຂ
-                                                    </button>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        {dbSource === 'supabase' && rowDbId && (
+                                                            isPendingDel ? (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                                                    ⏳ ລໍຖ້າລຶບ
+                                                                </span>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setDeleteReportTarget({
+                                                                        rowId: rowDbId,
+                                                                        branchId: r.originalRow?.branch_id || currentBranch || locationSheetName || localStorage.getItem('joah_branch_id') || 'ໂພນສີນວນ',
+                                                                        barcode: row.barcode,
+                                                                        itemName: row.itemName || row.masterItemName || '',
+                                                                        locationCode: r.rackLocation || '-',
+                                                                        qty: r.qty || 0,
+                                                                    })}
+                                                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 active:bg-rose-100 transition-colors"
+                                                                    title="ແຈ້ງຂໍລຶບໂລເຄຊັ້ນນີ້"
+                                                                >
+                                                                    <Trash2 size={12} /> ແຈ້ງລຶບ
+                                                                </button>
+                                                            )
+                                                        )}
+                                                        <button
+                                                            onClick={() => {
+                                                                setSelectedRow(r.originalRow);
+                                                                setEditQty(r.qty || 0);
+                                                                setEditLocation(r.rackLocation || '');
+                                                                setEditCat1(row.category1 || '');
+                                                                setEditCat2(row.category2 || '');
+                                                                setEditReason('');
+                                                                setMergeAmount('');
+                                                            }}
+                                                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-emerald-500 active:bg-emerald-600 transition-colors shadow-sm shadow-emerald-500/20"
+                                                        >
+                                                            <Edit2 size={12} /> ແກ້ໄຂ
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                             <div className="flex justify-end mt-1">
                                                 <button
                                                     onClick={() => setDiagnosticRow(row)}
@@ -3098,7 +3243,8 @@ const StoreResultTable = ({
                     setIsFoundInMaster={setIsFoundInMaster}
                     isSaving={isSavingQuickAdd}
                     onSave={async () => {
-                        if (isSavingQuickAdd) return;
+                        if (isSavingQuickAddRef.current || isSavingQuickAdd) return;
+                        isSavingQuickAddRef.current = true;
                         setIsSavingQuickAdd(true);
                         try {
                             const latestForm = quickAddFormRef.current;
@@ -3122,6 +3268,7 @@ const StoreResultTable = ({
                                 showError('Error saving product: ' + errMsg);
                             }
                         } finally {
+                            isSavingQuickAddRef.current = false;
                             setIsSavingQuickAdd(false);
                         }
                     }}
@@ -3131,6 +3278,46 @@ const StoreResultTable = ({
                     t={t}
                     currentBranch={currentBranch}
                 />
+
+                {/* 🆕 Store Location Delete Request Modal (Staff Report) */}
+                <DeleteLocationRequestModal
+                    isOpen={Boolean(deleteReportTarget)}
+                    onClose={() => setDeleteReportTarget(null)}
+                    target={deleteReportTarget}
+                    requesterName={activeDeleteRequester}
+                    onSubmitted={(res) => {
+                        if (res?.target_row_id) {
+                            setPendingDeleteRowIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(String(res.target_row_id));
+                                return next;
+                            });
+                        }
+                        if (res?.alreadyExists) {
+                            success('ໂລເຄຊັ້ນນີ້ໄດ້ສົ່ງຄຳຂໍແຈ້ງລຶບໄປແລ້ວ (ກຳລັງລໍຖ້າ Admin ອະນຸມັດ)');
+                        } else {
+                            success('ສົ່ງຄຳຂໍແຈ້ງລຶບໂລເຄຊັ້ນສຳເລັດ! ກຳລັງລໍຖ້າ Admin ອະນຸມັດ');
+                            fetchPendingDeleteRequests();
+                        }
+                    }}
+                    onError={(msg) => showError(msg)}
+                />
+
+                {/* 🆕 Admin Delete Request Approval Queue Modal */}
+                {isAdminUser && (
+                    <DeleteRequestApprovalModal
+                        isOpen={showDeleteApprovalModal}
+                        onClose={() => {
+                            setShowDeleteApprovalModal(false);
+                            fetchPendingDeleteRequests();
+                        }}
+                        currentUser={currentUser}
+                        onApprovedAny={() => {
+                            fetchPendingDeleteRequests();
+                            if (onRefresh) onRefresh({ skipMaster: true, silent: true });
+                        }}
+                    />
+                )}
 
                 <StoreEditPanel
                     selectedRow={selectedRow}

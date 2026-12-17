@@ -159,12 +159,35 @@ export const addLocationRecord = async (record, branchId) => {
     try {
         if (!branchId) throw new Error('branch_id is required for addLocationRecord');
         const branch = branchId;
+        const normalizedBarcode = String(record.barcode_no || '').trim();
+        const normalizedRack = String(record.rack_location || '').trim().toUpperCase();
+
+        // 🛡️ Prevent duplicate rows for the exact same (branch_id + barcode_no + rack_location)
+        if (normalizedBarcode && normalizedRack) {
+            const { data: existingRows, error: dupCheckErr } = await supabase
+                .from('location_inventory')
+                .select('id, qty, rack_location')
+                .eq('branch_id', branch)
+                .eq('barcode_no', normalizedBarcode)
+                .ilike('rack_location', normalizedRack)
+                .limit(1);
+
+            if (!dupCheckErr && existingRows && existingRows.length > 0) {
+                return {
+                    success: false,
+                    isDuplicate: true,
+                    existingQty: existingRows[0].qty,
+                    error: `ສິນຄ້າ ${normalizedBarcode} ມີຢູ່ໃນໂລເຄຊັ້ນ ${existingRows[0].rack_location} ແລ້ວ (QTY: ${existingRows[0].qty ?? 0}) — ກະລຸນາໃຊ້ປຸ່ມ "ແກ້ໄຂ" ແຖວເດີມແທນການເພີ່ມໃໝ່`
+                };
+            }
+        }
+
         const { data, error } = await supabase
             .from('location_inventory')
             .insert([{
-                barcode_no: record.barcode_no,
+                barcode_no: normalizedBarcode,
                 item_name: record.item_name,
-                rack_location: record.rack_location,
+                rack_location: normalizedRack,
                 category_1_actual: record.category_1_actual,
                 category_2_actual: record.category_2_actual,
                 qty: Number(record.qty || 0),

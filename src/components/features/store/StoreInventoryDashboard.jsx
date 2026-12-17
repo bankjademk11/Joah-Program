@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ArrowLeft, Database, Filter, ListChecks, Wand2 } from 'lucide-react';
 import StoreDashboard from './StoreDashboard';
 import StoreResultTable from './StoreResultTable';
@@ -782,26 +782,25 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
     );
   };
 
+  const addInFlightRef = useRef(new Set());
+
   // ============================================================
   // Add New Product
   // ============================================================
   const handleAddNewProduct = async (formData) => {
+    const searchBarcode = String(formData.barcode_no || '').trim();
+    const targetShelf = String(formData.rack_location || '-').trim().toUpperCase();
+    const dedupKey = `${selectedBranch}|${searchBarcode}|${targetShelf}`;
+
+    if (addInFlightRef.current.has(dedupKey)) {
+      console.warn('[StoreInventory] Duplicate in-flight QuickAdd ignored:', dedupKey);
+      return;
+    }
+    addInFlightRef.current.add(dedupKey);
+
     try {
-      const searchBarcode =
-        String(formData.barcode_no).trim();
-
-      // Additional check to warehouse data
-      const {
-        data: debugWh,
-        error: debugWhErr
-      } = await supabase
-        .from('location_inventory')
-        .select('*')
-        .eq('branch_id', selectedBranch);
-
       const payload = {
-        barcode_no:
-          formData.barcode_no,
+        barcode_no: searchBarcode,
 
         item_name:
           formData.item_name ||
@@ -810,8 +809,7 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
         store_qty:
           formData.qty || 0,
 
-        shelf_location:
-          formData.rack_location || '-',
+        shelf_location: targetShelf,
 
         category_1_actual:
           formData.category_1_actual || '',
@@ -1099,6 +1097,8 @@ const StoreInventoryDashboard = ({ onBack, currentUser, isAdmin, initialBranch, 
       );
 
       throw err;
+    } finally {
+      addInFlightRef.current.delete(dedupKey);
     }
   };
 
