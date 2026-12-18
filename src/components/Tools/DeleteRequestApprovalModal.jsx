@@ -17,6 +17,9 @@ import {
   Square,
   FileWarning,
   ShieldCheck,
+  Calendar,
+  ArrowUpDown,
+  FilterX,
 } from 'lucide-react';
 import { supabase } from '../../utils/supabaseClient';
 import { logStoreInventoryHistory } from '../../utils/supabaseSync';
@@ -27,6 +30,21 @@ const STATUS_TABS = [
   { id: 'rejected', label: 'ປະຕິເສດ' },
   { id: 'all', label: 'ທັງໝົດ' },
 ];
+
+const DATE_PRESETS = [
+  { id: 'all', label: 'ທຸກວັນທີ' },
+  { id: 'today', label: 'ມື້ນີ້' },
+  { id: 'yesterday', label: 'ມື້ວານ' },
+  { id: '7d', label: '7 ມື້ຜ່ານມາ' },
+  { id: '30d', label: '30 ມື້ຜ່ານມາ' },
+];
+
+const toLocalDateInput = (dateObj) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const formatDateTime = (iso) => {
   if (!iso) return '-';
@@ -56,6 +74,11 @@ export default function DeleteRequestApprovalModal({
   const [statusFilter, setStatusFilter] = useState('pending');
   const [branchFilter, setBranchFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [datePreset, setDatePreset] = useState('all'); // 'all' | 'today' | 'yesterday' | '7d' | '30d' | 'custom'
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [dateField, setDateField] = useState('created_at'); // 'created_at' | 'reviewed_at'
+  const [sortOrder, setSortOrder] = useState('desc'); // 'desc' (newest) | 'asc' (oldest)
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [processingIds, setProcessingIds] = useState(new Set());
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
@@ -83,15 +106,67 @@ export default function DeleteRequestApprovalModal({
     }, 4500);
   };
 
+  const applyDatePreset = (presetId) => {
+    setDatePreset(presetId);
+    const now = new Date();
+    if (presetId === 'all') {
+      setDateFrom('');
+      setDateTo('');
+      return;
+    }
+    if (presetId === 'today') {
+      const todayStr = toLocalDateInput(now);
+      setDateFrom(todayStr);
+      setDateTo(todayStr);
+      return;
+    }
+    if (presetId === 'yesterday') {
+      const yest = new Date(now);
+      yest.setDate(yest.getDate() - 1);
+      const yestStr = toLocalDateInput(yest);
+      setDateFrom(yestStr);
+      setDateTo(yestStr);
+      return;
+    }
+    if (presetId === '7d') {
+      const from = new Date(now);
+      from.setDate(from.getDate() - 6);
+      setDateFrom(toLocalDateInput(from));
+      setDateTo(toLocalDateInput(now));
+      return;
+    }
+    if (presetId === '30d') {
+      const from = new Date(now);
+      from.setDate(from.getDate() - 29);
+      setDateFrom(toLocalDateInput(from));
+      setDateTo(toLocalDateInput(now));
+    }
+  };
+
   const fetchRequests = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setTableMissingError(false);
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('location_delete_requests')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500);
+        .select('*');
+
+      if (dateFrom) {
+        const startLocal = new Date(`${dateFrom}T00:00:00`);
+        if (!Number.isNaN(startLocal.getTime())) {
+          query = query.gte(dateField, startLocal.toISOString());
+        }
+      }
+      if (dateTo) {
+        const endLocal = new Date(`${dateTo}T23:59:59.999`);
+        if (!Number.isNaN(endLocal.getTime())) {
+          query = query.lte(dateField, endLocal.toISOString());
+        }
+      }
+
+      const { data, error } = await query
+        .order('created_at', { ascending: sortOrder === 'asc' })
+        .limit(1000);
 
       if (error) {
         if (
@@ -113,7 +188,7 @@ export default function DeleteRequestApprovalModal({
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [dateFrom, dateTo, dateField, sortOrder]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -168,7 +243,7 @@ export default function DeleteRequestApprovalModal({
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return requests.filter((r) => {
+    const list = requests.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (branchFilter !== 'ALL' && r.branch_id !== branchFilter) return false;
       if (q) {
@@ -180,6 +255,10 @@ export default function DeleteRequestApprovalModal({
           r.reason,
           r.note,
           r.requested_by,
+          r.reviewed_by,
+          r.review_note,
+          formatDateTime(r.created_at),
+          formatDateTime(r.reviewed_at),
         ]
           .filter(Boolean)
           .join(' ')
@@ -188,7 +267,24 @@ export default function DeleteRequestApprovalModal({
       }
       return true;
     });
-  }, [requests, statusFilter, branchFilter, searchQuery]);
+
+    return list.sort((a, b) => {
+      const ta = new Date(a[dateField] || a.created_at || 0).getTime();
+      const tb = new Date(b[dateField] || b.created_at || 0).getTime();
+      return sortOrder === 'asc' ? ta - tb : tb - ta;
+    });
+  }, [requests, statusFilter, branchFilter, searchQuery, dateField, sortOrder]);
+
+  const hasActiveFilters = Boolean(dateFrom || dateTo || branchFilter !== 'ALL' || searchQuery.trim());
+
+  const clearAllFilters = () => {
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setDateField('created_at');
+    setBranchFilter('ALL');
+    setSearchQuery('');
+  };
 
   const selectablePending = useMemo(
     () => filteredRequests.filter((r) => r.status === 'pending'),
@@ -530,10 +626,103 @@ export default function DeleteRequestApprovalModal({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ຄົ້ນຫາ ບາໂຄດ, ໂລເຄຊັ້ນ, ຜູ້ແຈ້ງ..."
-                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none focus:border-slate-400"
+                  placeholder="ຄົ້ນຫາ ບາໂຄດ, ໂລເຄຊັ້ນ, ຜູ້ແຈ້ງ, ວັນທີ..."
+                  className="w-full h-9 pl-9 pr-8 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none focus:border-slate-400"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    title="ລ້າງຄຳຄົ້ນຫາ"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
               </div>
+            </div>
+          </div>
+
+          {/* Date & Time Range Filter Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            {/* Quick Date Presets */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-0.5">
+                <Calendar size={13} /> ຊ່ວງເວລາ:
+              </span>
+              {DATE_PRESETS.map((preset) => {
+                const isActive = datePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyDatePreset(preset.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-rose-600 text-white shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Custom Date Range + Date Field + Sort */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={dateField}
+                onChange={(e) => setDateField(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none"
+                title="ເລືອກກອງຕາມວັນທີແຈ້ງ ຫຼື ວັນທີກວດສອບ"
+              >
+                <option value="created_at">ວັນທີແຈ້ງ</option>
+                <option value="reviewed_at">ວັນທີອະນຸມັດ/ປະຕິເສດ</option>
+              </select>
+
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setDatePreset(e.target.value || dateTo ? 'custom' : 'all');
+                }}
+                className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 outline-none focus:border-rose-400"
+                title="ຈາກວັນທີ"
+              />
+              <span className="text-[11px] text-slate-400 font-bold">–</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setDatePreset(dateFrom || e.target.value ? 'custom' : 'all');
+                }}
+                className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 outline-none focus:border-rose-400"
+                title="ເຖິງວັນທີ"
+              />
+
+              <button
+                type="button"
+                onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                title="ສະຫຼັບລຽງລຳດັບເວລາ"
+              >
+                <ArrowUpDown size={12} />
+                <span>{sortOrder === 'desc' ? 'ໃໝ່ສຸດກ່ອນ' : 'ເກົ່າສຸດກ່ອນ'}</span>
+              </button>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="h-8 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-600 dark:text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FilterX size={12} />
+                  <span>ລ້າງຕົວກອງ</span>
+                </button>
+              )}
             </div>
           </div>
 
