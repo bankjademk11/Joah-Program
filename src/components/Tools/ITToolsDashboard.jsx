@@ -13,6 +13,7 @@ import {
   Award,
   Users,
   ShieldCheck,
+  Scissors,
 } from 'lucide-react';
 import ITOpIcon from '../../assets/Icons_AppJoah/it_oparationIcon.webp';
 import VisualLensCardImg from '../../assets/Icons_AppJoah/VisualLensSearch_card_image.webp';
@@ -20,9 +21,28 @@ import imgManagerEval from '../../assets/Icons_AppJoah/manager_evaluation_retail
 import ManagerVoteSummaryModal from './ManagerVoteSummaryModal';
 import EmployeeManagerModal from './EmployeeManagerModal';
 import DeleteRequestApprovalModal from './DeleteRequestApprovalModal';
+import WarehouseBulkCleanupModal from './WarehouseBulkCleanupModal';
 import { supabase } from '../../utils/supabaseClient';
 
 const IT_SERVICES = [
+  {
+    id: 'warehouse-bulk-cleanup',
+    title: 'ຕັດສະຕ໋ອກ & ລຶບໂລເຄຊັ້ນຫຼັງສາງຈາກ Excel (Bulk Cleanup)',
+    category: 'DATA MANAGEMENT',
+    badge: 'BACKUP + ROLLBACK',
+    badgeColor: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+    icon: Scissors,
+    iconColor: 'text-amber-600 dark:text-amber-400',
+    iconBg: 'bg-amber-100 dark:bg-amber-950/60',
+    desc: 'ນຳເຂົ້າໄຟລ໌ Excel ເພື່ອຕັດຈຳນວນ ຫຼື ລຶບບາໂຄດໃນ location_inventory ສະເພາະສາຂາ ແລະ ໂລເຄຊັ້ນທີ່ຕົງກັນ: ຖ້າ DB ≤ Excel ລຶບແຖວອອກ / ຖ້າ DB > Excel ຫັກສະເພາະຈຳນວນ ພ້ອມ Preview, Backup Excel ແລະ ກູ້ຄືນ Rollback.',
+    metrics: [
+      { label: 'Target', val: 'location_inventory' },
+      { label: 'Safety', val: 'Dry-Run + Rollback' },
+      { label: 'Match', val: 'Branch+BC+Rack' }
+    ],
+    tags: ['Excel Import', 'Bulk Deduct', 'Safe Delete', 'Backup Snapshot', 'Rollback'],
+    isReady: true
+  },
   {
     id: 'delete-request-approval',
     title: 'ອະນຸມັດຄຳຂໍແຈ້ງລຶບໂລເຄຊັ້ນ (Location Delete Queue)',
@@ -159,6 +179,7 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   const [showManagerVoteSummary, setShowManagerVoteSummary] = useState(false);
   const [showEmployeeManager, setShowEmployeeManager] = useState(false);
   const [showDeleteApproval, setShowDeleteApproval] = useState(false);
+  const [showWarehouseBulkCleanup, setShowWarehouseBulkCleanup] = useState(false);
   const [pendingDeleteCount, setPendingDeleteCount] = useState(0);
 
   const fetchPendingDeleteCount = useCallback(async () => {
@@ -211,6 +232,10 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
   });
 
   const handleLaunch = (toolId) => {
+    if (toolId === 'warehouse-bulk-cleanup') {
+      setShowWarehouseBulkCleanup(true);
+      return;
+    }
     if (toolId === 'delete-request-approval') {
       setShowDeleteApproval(true);
       return;
@@ -432,6 +457,13 @@ export default function ITToolsDashboard({ onBack, onLaunchTool, user }) {
         }}
         currentUser={user}
         onApprovedAny={fetchPendingDeleteCount}
+      />
+
+      {/* Warehouse Bulk Excel Cleanup & Deduction Modal */}
+      <WarehouseBulkCleanupModal
+        isOpen={showWarehouseBulkCleanup}
+        onClose={() => setShowWarehouseBulkCleanup(false)}
+        currentUser={user}
       />
     </div>
   );

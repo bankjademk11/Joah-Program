@@ -36,7 +36,7 @@ import {
   FileText
 } from 'lucide-react';
 import { supabase } from '../../../utils/supabaseClient';
-import { getProductImageUrl, handleImageError } from '../../../utils/productImageUtils';
+import { getProductImageUrl, getProductImageFallbacks, handleImageError } from '../../../utils/productImageUtils';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
@@ -146,6 +146,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
   const [boItems, setBoItems] = useState([]);
   const [boLoading, setBoLoading] = useState(false);
   const [boExporting, setBoExporting] = useState(false);
+  const [boExportStatus, setBoExportStatus] = useState('');
   const [showImportBlockedNotice, setShowImportBlockedNotice] = useState(false);
   const [boHasSearched, setBoHasSearched] = useState(false); // ยังไม่อ่านข้อมูลถ้ายังไม่ได้กดค้นหา/ฟิลเตอร์
   const [boCurrentPage, setBoCurrentPage] = useState(1);
@@ -1248,9 +1249,181 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
     }
   };
 
+  // ─── ENRICHMENT HELPERS FOR EXCEL EXPORT (MASTER_DATA NAMES + PRODUCT IMAGES) ───
+  const HAS_LAO_REGEX = /[\u0E80-\u0EFF]/;
+
+  const fetchMasterNamesForExport = async (barcodes = []) => {
+    const uniqueBarcodes = [...new Set(barcodes.map(b => String(b || '').trim()).filter(Boolean))];
+    const nameMap = new Map(); // barcode -> { nameLa, nameEn }
+    if (uniqueBarcodes.length === 0) return nameMap;
+
+    const CHUNK_SIZE = 200;
+
+    // 1. Fetch Lao + English names from public.master_data (prioritize Global 'ໂພນສີນວນ')
+    for (let i = 0; i < uniqueBarcodes.length; i += CHUNK_SIZE) {
+      const chunk = uniqueBarcodes.slice(i, i + CHUNK_SIZE);
+      const { data, error } = await supabase
+        .from('master_data')
+        .select('barcode, product_name_la, item_name, branch_id')
+        .in('barcode', chunk);
+
+      if (error || !data) continue;
+
+      const byBarcode = new Map();
+      data.forEach((row) => {
+        const bc = String(row.barcode || '').trim();
+        if (!byBarcode.has(bc)) byBarcode.set(bc, []);
+        byBarcode.get(bc).push(row);
+      });
+
+      byBarcode.forEach((rows, bc) => {
+        const sorted = [...rows].sort((a, b) => {
+          if (a.branch_id === 'ໂພນສີນວນ' && b.branch_id !== 'ໂພນສີນວນ') return -1;
+          if (b.branch_id === 'ໂພນສີນວນ' && a.branch_id !== 'ໂພນສີນວນ') return 1;
+          return 0;
+        });
+
+        const primary = sorted[0];
+        const laCandidates = sorted
+          .flatMap(r => [r.product_name_la, r.item_name])
+          .map(v => String(v || '').trim())
+          .filter(Boolean);
+        const enCandidates = sorted
+          .flatMap(r => [r.item_name, r.product_name_la])
+          .map(v => String(v || '').trim())
+          .filter(Boolean);
+
+        const laoName = laCandidates.find(v => HAS_LAO_REGEX.test(v)) || String(primary.product_name_la || '').trim();
+        const engName = enCandidates.find(v => !HAS_LAO_REGEX.test(v)) || String(primary.item_name || '').trim();
+
+        nameMap.set(bc, {
+          nameLa: laoName || String(primary.item_name || '').trim() || '',
+          nameEn: engName || '',
+        });
+      });
+    }
+
+    // 2. Supplement missing or Lao-only English names from mr_kim_catalog when available
+    const needSupplement = uniqueBarcodes.filter((bc) => {
+      const entry = nameMap.get(bc);
+      if (!entry) return true;
+      return !entry.nameLa || !entry.nameEn || HAS_LAO_REGEX.test(entry.nameEn);
+    });
+
+    for (let i = 0; i < needSupplement.length; i += CHUNK_SIZE) {
+      const chunk = needSupplement.slice(i, i + CHUNK_SIZE);
+      const { data, error } = await supabase
+        .from('mr_kim_catalog')
+        .select('barcode, item_name_lao, item_name_eng')
+        .in('barcode', chunk);
+
+      if (error || !data) continue;
+
+      data.forEach((row) => {
+        const bc = String(row.barcode || '').trim();
+        const existing = nameMap.get(bc) || { nameLa: '', nameEn: '' };
+        const candidates = [row.item_name_lao, row.item_name_eng]
+          .map(v => String(v || '').trim())
+          .filter(Boolean);
+        const laoFromKim = candidates.find(v => HAS_LAO_REGEX.test(v)) || String(row.item_name_lao || '').trim();
+        const engFromKim = candidates.find(v => !HAS_LAO_REGEX.test(v)) || String(row.item_name_eng || '').trim();
+
+        if (!existing.nameLa && laoFromKim) existing.nameLa = laoFromKim;
+        if ((!existing.nameEn || HAS_LAO_REGEX.test(existing.nameEn)) && engFromKim && !HAS_LAO_REGEX.test(engFromKim)) {
+          existing.nameEn = engFromKim;
+        }
+        nameMap.set(bc, existing);
+      });
+    }
+
+    return nameMap;
+  };
+
+  const fetchCompressedProductImageBase64 = async (barcode) => {
+    const bc = String(barcode || '').trim();
+    if (!bc) return null;
+    const urls = getProductImageFallbacks(bc);
+    for (const url of urls) {
+      try {
+        const resp = await fetch(url, { mode: 'cors' });
+        if (!resp.ok) continue;
+        const blob = await resp.blob();
+        if (!blob || blob.size === 0) continue;
+
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          const base64 = await new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              try {
+                const MAX_DIM = 120;
+                let w = img.naturalWidth || MAX_DIM;
+                let h = img.naturalHeight || MAX_DIM;
+                const scale = Math.min(1, MAX_DIM / Math.max(w, h));
+                w = Math.max(1, Math.round(w * scale));
+                h = Math.max(1, Math.round(h * scale));
+
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                resolve(dataUrl.split(',')[1] || null);
+              } catch {
+                resolve(null);
+              }
+            };
+            img.onerror = () => resolve(null);
+            img.src = objectUrl;
+          });
+          if (base64) return base64;
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      } catch {
+        // Try next image extension
+      }
+    }
+    return null;
+  };
+
+  const fetchProductImagesBatch = async (barcodes = [], onProgress) => {
+    const uniqueBarcodes = [...new Set(barcodes.map(b => String(b || '').trim()).filter(Boolean))];
+    const imgMap = new Map();
+    if (uniqueBarcodes.length === 0) return imgMap;
+
+    const CONCURRENCY = 8;
+    let completed = 0;
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < uniqueBarcodes.length) {
+        const idx = cursor++;
+        const bc = uniqueBarcodes[idx];
+        const base64 = await fetchCompressedProductImageBase64(bc);
+        if (base64) imgMap.set(bc, base64);
+        completed += 1;
+        if (onProgress) onProgress(completed, uniqueBarcodes.length);
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, uniqueBarcodes.length) }, worker));
+    return imgMap;
+  };
+
   // ─── ELEGANT EXCEL EXPORT WITH EXCELJS ─────────────────────────────
   const handleExportExcel = async () => {
     try {
+      const allBarcodes = items.map(i => i.barcode);
+      const [masterNameMap, productImgMap] = await Promise.all([
+        fetchMasterNamesForExport(allBarcodes),
+        fetchProductImagesBatch(allBarcodes),
+      ]);
+
       const workbook = new ExcelJS.Workbook();
       workbook.creator = 'Joah Warehouse Validator';
       workbook.created = new Date();
@@ -1269,6 +1442,18 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
         fgColor: { argb: 'FF334155' } // Slate 700
       };
       const centerAlignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      const leftAlignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+      // Register unique product images once in workbook
+      const excelImageIdMap = new Map();
+      productImgMap.forEach((base64, bc) => {
+        try {
+          const imgId = workbook.addImage({ base64, extension: 'jpeg' });
+          excelImageIdMap.set(bc, imgId);
+        } catch (e) {
+          console.warn('Skip invalid image for barcode:', bc, e);
+        }
+      });
 
       // ─── Sheet 1: Stock Count ──────────────────────────────────────
       const sheet1 = workbook.addWorksheet('Stock Count');
@@ -1281,13 +1466,13 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
       const brandName = selectedBrand === 'technohub' ? 'Techno Hub' : 'JOAH';
       const brandPrefix = selectedBrand === 'technohub' ? 'TechnoHub' : 'JOAH';
 
-      sheet1.mergeCells('A1:J1');
+      sheet1.mergeCells('A1:L1');
       const titleCell = sheet1.getCell('A1');
       titleCell.value = `📦 ບົດລາຍງານການນັບສະຕັອກ ${brandName} (Stock Count Report ${brandName})`;
       titleCell.font = { name: 'Phetsarath OT', size: 16, bold: true, color: { argb: 'FF1E293B' } };
       titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-      sheet1.mergeCells('A2:J2');
+      sheet1.mergeCells('A2:L2');
       const infoCell = sheet1.getCell('A2');
       infoCell.value = `ສາຂາ: ${selectedBranch || 'All'} | ສາຂາເຈົ້າຂອງ: ${currentOwner} | ວັນທີ: ${selectedDate} | ເລກບິນ: ${docStr} | ລວມ: ${items.length} ລາຍການ (${totalQty} QTY)`;
       infoCell.font = { name: 'Phetsarath OT', size: 11, italic: true, color: { argb: 'FF475569' } };
@@ -1297,8 +1482,10 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
 
       const headers = [
         'ລຳດັບ (#)',
+        'ຮູບພາບ (Image)',
         'ເລກບາໂຄດ (Barcode)',
-        'ຊື່ສິນຄ້າ (Product Name)',
+        'ຊື່ສິນຄ້າ ພາສາລາວ (Name LA)',
+        'ຊື່ສິນຄ້າ ພາສາອັງກິດ (Name EN)',
         'ຈຳນວນ (QTY)',
         'ສາຂາຫຼັກ (Branch)',
         'ສາຂາເຈົ້າຂອງ (Owner Branch)',
@@ -1317,11 +1504,19 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
       });
 
       items.forEach((item, index) => {
+        const bc = String(item.barcode || '').trim();
+        const masterNames = masterNameMap.get(bc);
+        const nameLa = masterNames?.nameLa || item.name || '-';
+        const nameEn = masterNames?.nameEn || '-';
+        const excelImgId = excelImageIdMap.get(bc);
         const docs = Array.isArray(item.doc_nos) ? item.doc_nos.join(', ') : (item.doc_nos || '-');
+
         const row = sheet1.addRow([
           index + 1,
-          item.barcode,
-          item.name,
+          excelImgId !== undefined ? '' : 'ບໍ່ມີຮູບ',
+          bc,
+          nameLa,
+          nameEn,
           item.qty,
           item.branch,
           item.owner_branch || '-',
@@ -1330,18 +1525,28 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
           item.createdBy,
           item.timestamp
         ]);
-        row.height = 22;
-        row.eachCell((cell) => {
+        row.height = excelImgId !== undefined ? 56 : 24;
+        row.eachCell((cell, colNum) => {
           cell.font = fontPhetsarath;
-          cell.alignment = centerAlignment;
+          cell.alignment = (colNum === 4 || colNum === 5) ? leftAlignment : centerAlignment;
           cell.border = thinBorder;
         });
+        row.getCell(3).numFmt = '@';
+
+        if (excelImgId !== undefined) {
+          sheet1.addImage(excelImgId, {
+            tl: { col: 1.12, row: row.number - 1 + 0.08 },
+            ext: { width: 52, height: 52 },
+          });
+        }
       });
 
       const footerRow = sheet1.addRow([
         'ລວມທັງໝົດ',
         '',
+        '',
         `ຍອດລວມ ${items.length} ລາຍການ`,
+        '',
         totalQty,
         '',
         '',
@@ -1360,8 +1565,10 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
 
       sheet1.columns = [
         { width: 10 }, // #
+        { width: 14 }, // Image
         { width: 20 }, // Barcode
-        { width: 35 }, // Name
+        { width: 32 }, // Name LA
+        { width: 32 }, // Name EN
         { width: 14 }, // Qty
         { width: 14 }, // Branch
         { width: 18 }, // Owner Branch
@@ -1636,6 +1843,18 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
     }
     try {
       setBoExporting(true);
+      setBoExportStatus('ກຳລັງດຶງຊື່ສິນຄ້າ (LA/EN) ຈາກ Master Data...');
+
+      const allBarcodes = filteredBoItems.map(i => i.barcode);
+      const masterNameMap = await fetchMasterNamesForExport(allBarcodes);
+
+      setBoExportStatus('ກຳລັງໂຫຼດຮູບສິນຄ້າ...');
+      const productImgMap = await fetchProductImagesBatch(allBarcodes, (done, total) => {
+        setBoExportStatus(`ກຳລັງໂຫຼດຮູບ ${done}/${total}...`);
+      });
+
+      setBoExportStatus('ກຳລັງສ້າງໄຟລ໌ Excel...');
+
       const workbook = new ExcelJS.Workbook();
       workbook.creator = 'Joah Warehouse Validator - Back Office';
       workbook.created = new Date();
@@ -1654,18 +1873,30 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
         fgColor: { argb: 'FF1E40AF' } // Blue 800
       };
       const centerAlignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      const leftAlignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+      // Register unique product images once in workbook
+      const excelImageIdMap = new Map();
+      productImgMap.forEach((base64, bc) => {
+        try {
+          const imgId = workbook.addImage({ base64, extension: 'jpeg' });
+          excelImageIdMap.set(bc, imgId);
+        } catch (e) {
+          console.warn('Skip invalid image for barcode:', bc, e);
+        }
+      });
 
       const sheet1 = workbook.addWorksheet('Stock Report Back-Office');
       const brandName = selectedBrand === 'technohub' ? 'Techno Hub' : 'JOAH';
       const brandPrefix = selectedBrand === 'technohub' ? 'TechnoHub' : 'JOAH';
 
-      sheet1.mergeCells('A1:J1');
+      sheet1.mergeCells('A1:L1');
       const titleCell = sheet1.getCell('A1');
       titleCell.value = `🏢 ບົດລາຍງານການນັບສະຕັອກສຳລັບພະນັກງານຫຼັງບ້ານ ${brandName}`;
       titleCell.font = { name: 'Phetsarath OT', size: 16, bold: true, color: { argb: 'FF0F172A' } };
       titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-      sheet1.mergeCells('A2:J2');
+      sheet1.mergeCells('A2:L2');
       const infoCell = sheet1.getCell('A2');
       infoCell.value = `ຊ່ວງວັນທີ: ${boStartDate || 'ເລີ່ມຕົ້ນ'} ຫາ ${boEndDate || 'ປະຈຸບັນ'} | ສາຂາ: ${boBranch || 'ທຸກສາຂາ'} | ລວມ: ${filteredBoItems.length} ລາຍການ (${boStats.totalQty} QTY)`;
       infoCell.font = { name: 'Phetsarath OT', size: 11, italic: true, color: { argb: 'FF475569' } };
@@ -1675,8 +1906,10 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
 
       const headers = [
         'ລຳດັບ (#)',
+        'ຮູບພາບ (Image)',
         'ເລກບາໂຄດ (Barcode)',
-        'ຊື່ສິນຄ້າ (Product Name)',
+        'ຊື່ສິນຄ້າ ພາສາລາວ (Name LA)',
+        'ຊື່ສິນຄ້າ ພາສາອັງກິດ (Name EN)',
         'ຈຳນວນ (QTY)',
         'ສາຂາຫຼັກ (Branch)',
         'ສາຂາເຈົ້າຂອງ (Owner Branch)',
@@ -1695,11 +1928,19 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
       });
 
       filteredBoItems.forEach((item, index) => {
+        const bc = String(item.barcode || '').trim();
+        const masterNames = masterNameMap.get(bc);
+        const nameLa = masterNames?.nameLa || item.name || '-';
+        const nameEn = masterNames?.nameEn || '-';
+        const excelImgId = excelImageIdMap.get(bc);
         const docs = Array.isArray(item.doc_nos) ? item.doc_nos.join(', ') : (item.doc_nos || '-');
+
         const row = sheet1.addRow([
           index + 1,
-          item.barcode,
-          item.name,
+          excelImgId !== undefined ? '' : 'ບໍ່ມີຮູບ',
+          bc,
+          nameLa,
+          nameEn,
           item.qty,
           item.branch,
           item.owner_branch || '-',
@@ -1708,18 +1949,28 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
           item.createdBy,
           item.timestamp
         ]);
-        row.height = 22;
-        row.eachCell((cell) => {
+        row.height = excelImgId !== undefined ? 56 : 24;
+        row.eachCell((cell, colNum) => {
           cell.font = fontPhetsarath;
-          cell.alignment = centerAlignment;
+          cell.alignment = (colNum === 4 || colNum === 5) ? leftAlignment : centerAlignment;
           cell.border = thinBorder;
         });
+        row.getCell(3).numFmt = '@';
+
+        if (excelImgId !== undefined) {
+          sheet1.addImage(excelImgId, {
+            tl: { col: 1.12, row: row.number - 1 + 0.08 },
+            ext: { width: 52, height: 52 },
+          });
+        }
       });
 
       const footerRow = sheet1.addRow([
         'ລວມທັງໝົດ',
         '',
+        '',
         `ຍອດລວມ ${filteredBoItems.length} ລາຍການ`,
+        '',
         boStats.totalQty,
         '',
         '',
@@ -1737,28 +1988,31 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
       });
 
       sheet1.columns = [
-        { width: 10 },
-        { width: 20 },
-        { width: 35 },
-        { width: 14 },
-        { width: 14 },
-        { width: 18 },
-        { width: 25 },
-        { width: 15 },
-        { width: 16 },
-        { width: 15 }
+        { width: 10 }, // #
+        { width: 14 }, // Image
+        { width: 20 }, // Barcode
+        { width: 32 }, // Name LA
+        { width: 32 }, // Name EN
+        { width: 14 }, // Qty
+        { width: 14 }, // Branch
+        { width: 18 }, // Owner Branch
+        { width: 25 }, // Doc Nos
+        { width: 15 }, // Count Date
+        { width: 16 }, // Staff
+        { width: 15 }  // Time
       ];
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       saveAs(blob, `BackOffice_StockCount_${brandPrefix}_${boStartDate}_to_${boEndDate}.xlsx`);
 
-      showToast({ type: 'success', title: 'ສົ່ງອອກສຳເລັດ! 📊', message: 'ໄຟລ໌ Excel ຫຼັງບ້ານຖືກດາວໂຫຼດຮຽບຮ້ອຍແລ້ວ' });
+      showToast({ type: 'success', title: 'ສົ່ງອອກສຳເລັດ! 📊', message: `ໄຟລ໌ Excel ພ້ອມຊື່ (LA/EN) ແລະ ຮູບພາບ (${excelImageIdMap.size} ຮູບ) ຖືກດາວໂຫຼດແລ້ວ` });
     } catch (err) {
       console.error('[BO Excel Export Error]', err);
       showToast({ type: 'error', title: 'ເກີດຂໍ້ຜິດພາດ!', message: 'ບໍ່ສາມາດສົ່ງອອກໄຟລ໌ Excel ໄດ້' });
     } finally {
       setBoExporting(false);
+      setBoExportStatus('');
     }
   };
 
@@ -2494,7 +2748,7 @@ export default function StockCountLak8({ onBack, masterData = [], currentUser })
                     title="ສົ່ງອອກຂໍ້ມູນເປັນໄຟລ໌ Excel"
                   >
                     <FileSpreadsheet size={18} />
-                    <span>{boExporting ? 'ກຳລັງສົ່ງອອກ...' : 'Export Excel'}</span>
+                    <span>{boExporting ? (boExportStatus || 'ກຳລັງສົ່ງອອກ...') : 'Export Excel'}</span>
                   </button>
 
                   <button
